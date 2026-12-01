@@ -1,0 +1,50 @@
+SHELL := /bin/bash
+ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+
+.PHONY: help host test cli xcframework ios-sim open clean smoke
+
+help:
+	@echo "make host        验证 Go 内核（gofmt / vet / test / build / CLI smoke）"
+	@echo "make test        go test ./..."
+	@echo "make cli         构建 bin/deskcli"
+	@echo "make xcframework 生成 ios/Frameworks/Mobile.xcframework（需要 Xcode + gomobile）"
+	@echo "make ios-sim     编译 iOS 模拟器 App（需要 Xcode）"
+	@echo "make open        用 Xcode 打开工程"
+	@echo "make smoke       用临时目录跑一遍离线状态"
+	@echo "make clean       清理构建产物"
+
+host:
+	@bash "$(ROOT)/scripts/build-core.sh"
+
+test:
+	cd "$(ROOT)/core" && go test ./...
+
+cli:
+	cd "$(ROOT)/core" && mkdir -p "$(ROOT)/bin" && go build -trimpath -o "$(ROOT)/bin/deskcli" ./cmd/deskcli
+	@echo "已生成 $(ROOT)/bin/deskcli"
+
+xcframework:
+	@bash "$(ROOT)/scripts/build-xcframework.sh"
+
+ios-sim: xcframework
+	cd "$(ROOT)/ios" && xcodebuild \
+		-project ASDesk.xcodeproj \
+		-scheme ASDesk \
+		-configuration Debug \
+		-sdk iphonesimulator \
+		-destination "generic/platform=iOS Simulator" \
+		CODE_SIGNING_ALLOWED=NO \
+		build
+
+open:
+	open "$(ROOT)/ios/ASDesk.xcodeproj"
+
+smoke:
+	@TMPD="$$(mktemp -d)"; trap 'rm -rf "$$TMPD"' EXIT; \
+	cd "$(ROOT)/core" && go run ./cmd/deskcli -data "$$TMPD" status
+
+clean:
+	rm -rf "$(ROOT)/bin"
+	rm -rf "$(ROOT)/ios/Frameworks/Mobile.xcframework"
+	rm -rf "$(ROOT)/ios/Frameworks/.build"
+	cd "$(ROOT)/core" && go clean ./...

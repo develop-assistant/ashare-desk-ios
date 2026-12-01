@@ -1,0 +1,324 @@
+// Package engine 是 A股操盘台的确定性交易内核。
+//
+// 全部决策（信号、止损、仓位、组合风险、撮合、复盘统计、回测）都在这里，
+// 不依赖任何大模型，也不依赖 Python 运行时。iOS 界面只负责展示和录入。
+package engine
+
+import "time"
+
+// Watch 自选池条目。
+type Watch struct {
+	Symbol   string `json:"symbol"`
+	Name     string `json:"name"`
+	Exchange string `json:"exchange"`
+	Sector   string `json:"sector"`
+}
+
+// Signal 策略产出的买点。条件共振成立才会出现，不做模糊打分。
+type Signal struct {
+	Symbol   string  `json:"symbol"`
+	Name     string  `json:"name"`
+	Strategy string  `json:"strategy"`
+	Stage    string  `json:"stage"`
+	Score    float64 `json:"score"`
+	Price    float64 `json:"price"`
+	Stop     float64 `json:"stop"`
+	Target   float64 `json:"target"`
+	Reason   string  `json:"reason"`
+	Sector   string  `json:"sector"`
+}
+
+// Order 一张计划单。只描述“如果开盘条件满足该怎么做”，不是券商委托。
+type Order struct {
+	Symbol      string  `json:"symbol"`
+	Name        string  `json:"name"`
+	Side        string  `json:"side"`
+	Qty         int     `json:"qty"`
+	RefPrice    float64 `json:"ref_price"`
+	Stop        float64 `json:"stop"`
+	Target      float64 `json:"target"`
+	Strategy    string  `json:"strategy"`
+	Reason      string  `json:"reason"`
+	RiskCash    float64 `json:"risk_cash"`
+	PositionPct float64 `json:"position_pct"`
+	EV          float64 `json:"ev"`
+	Sector      string  `json:"sector"`
+	Stage       string  `json:"stage"`
+	StopAfter   float64 `json:"stop_after"`
+	ExitKind    string  `json:"exit_kind"`
+	RiskNote    string  `json:"risk_note"`
+}
+
+// Position 账本持仓。
+type Position struct {
+	Symbol     string  `json:"symbol"`
+	Name       string  `json:"name"`
+	Sector     string  `json:"sector"`
+	Qty        int     `json:"qty"`
+	AvgCost    float64 `json:"avg_cost"`
+	Stop       float64 `json:"stop"`
+	Target     float64 `json:"target"`
+	Strategy   string  `json:"strategy"`
+	OpenedOn   string  `json:"opened_on"`
+	EntryPrice float64 `json:"entry_price"`
+	HalfTaken  bool    `json:"half_taken"`
+	CostTotal  float64 `json:"cost_total"`
+	LastPrice  float64 `json:"last_price"`
+}
+
+// Account 账户现金与权益。
+type Account struct {
+	Cash       float64 `json:"cash"`
+	PeakEquity float64 `json:"peak_equity"`
+	LastEquity float64 `json:"last_equity"`
+	DayPnlPct  float64 `json:"day_pnl_pct"`
+	LossStreak int     `json:"loss_streak"`
+}
+
+// Trade 一条成交记录。
+type Trade struct {
+	ID       int      `json:"id"`
+	TS       string   `json:"ts"`
+	Symbol   string   `json:"symbol"`
+	Name     string   `json:"name"`
+	Side     string   `json:"side"`
+	Price    float64  `json:"price"`
+	Qty      int      `json:"qty"`
+	Fee      float64  `json:"fee"`
+	Pnl      *float64 `json:"pnl"`
+	Strategy string   `json:"strategy"`
+	Note     string   `json:"note"`
+}
+
+// PendingOrder 本地模拟挂单（不是券商委托）。
+type PendingOrder struct {
+	ID          int     `json:"id"`
+	PlanCreated string  `json:"plan_created"`
+	PlanAsof    string  `json:"plan_asof"`
+	Symbol      string  `json:"symbol"`
+	Name        string  `json:"name"`
+	Side        string  `json:"side"`
+	Qty         int     `json:"qty"`
+	RefPrice    float64 `json:"ref_price"`
+	Stop        float64 `json:"stop"`
+	Target      float64 `json:"target"`
+	Strategy    string  `json:"strategy"`
+	Reason      string  `json:"reason"`
+	Sector      string  `json:"sector"`
+	Stage       string  `json:"stage"`
+	StopAfter   float64 `json:"stop_after"`
+	ExitKind    string  `json:"exit_kind"`
+	LastAttempt string  `json:"last_attempt"`
+}
+
+// EquityPoint 每日权益曲线。
+type EquityPoint struct {
+	Date     string  `json:"date"`
+	Equity   float64 `json:"equity"`
+	Cash     float64 `json:"cash"`
+	Peak     float64 `json:"peak"`
+	Drawdown float64 `json:"dd"`
+}
+
+// StoredPlan 频道里保存的历史计划。
+type StoredPlan struct {
+	ID      int       `json:"id"`
+	Created string    `json:"created"`
+	Text    string    `json:"text"`
+	Plan    Plan      `json:"plan"`
+	SavedAt time.Time `json:"saved_at"`
+}
+
+// MarketState 大盘状态：决定能不能开新仓，以及风险预算打几折。
+type MarketState struct {
+	Trend      string  `json:"trend"`
+	Strength   int     `json:"strength"`
+	Pct20      float64 `json:"pct20"`
+	AboveMA250 *bool   `json:"above_ma250"`
+	Scale      float64 `json:"scale"`
+	AllowNew   bool    `json:"allow_new"`
+	Reason     string  `json:"reason"`
+	PanicOnly  bool    `json:"panic_only"`
+}
+
+// StopAdvice 持仓止损建议，只读，不自动改账本。
+type StopAdvice struct {
+	Symbol    string  `json:"symbol"`
+	Name      string  `json:"name"`
+	Price     float64 `json:"price"`
+	ATR       float64 `json:"atr"`
+	Support   float64 `json:"support"`
+	Current   float64 `json:"current"`
+	Technical float64 `json:"technical"`
+	Suggested float64 `json:"suggested"`
+	Distance  float64 `json:"distance_pct"`
+	RiskCash  float64 `json:"risk_cash"`
+	RiskPct   float64 `json:"risk_pct"`
+	Reason    string  `json:"reason"`
+}
+
+// EventRisk 公告 / 解禁 / 减持等事件风险。
+type EventRisk struct {
+	Symbol   string `json:"symbol"`
+	Kind     string `json:"kind"`
+	Title    string `json:"title"`
+	Date     string `json:"date"`
+	Severity string `json:"severity"`
+	URL      string `json:"url"`
+}
+
+// QualityFlag 行情质量标记。
+type QualityFlag struct {
+	Symbol    string   `json:"symbol"`
+	Missing   bool     `json:"missing"`
+	Suspended bool     `json:"suspended"`
+	LimitUp   bool     `json:"limit_up"`
+	LimitDown bool     `json:"limit_down"`
+	Anomaly   bool     `json:"anomaly"`
+	StaleDays int      `json:"stale_days"`
+	Notes     []string `json:"notes"`
+}
+
+// CanOpen 数据质量是否允许新开仓。
+func (q QualityFlag) CanOpen() bool {
+	return !(q.Missing || q.Suspended || q.Anomaly)
+}
+
+// SectorRow 组合行业暴露。
+type SectorRow struct {
+	Sector string   `json:"sector"`
+	Value  float64  `json:"value"`
+	Pct    float64  `json:"pct"`
+	Names  []string `json:"names"`
+}
+
+// StressRow 单票压力测试明细。
+type StressRow struct {
+	Symbol    string  `json:"symbol"`
+	Name      string  `json:"name"`
+	Kind      string  `json:"kind"`
+	LimitLoss float64 `json:"limit_loss"`
+}
+
+// PortfolioRisk 买完之后组合长什么样。
+type PortfolioRisk struct {
+	Equity         float64     `json:"equity"`
+	Gross          float64     `json:"gross"`
+	GrossPct       float64     `json:"gross_pct"`
+	CashPct        float64     `json:"cash_pct"`
+	Beta           *float64    `json:"beta"`
+	CorrAvg        *float64    `json:"corr_avg"`
+	CorrMax        *float64    `json:"corr_max"`
+	CorrPair       string      `json:"corr_pair"`
+	Sectors        []SectorRow `json:"sectors"`
+	NominalRisk    float64     `json:"nominal_risk"`
+	NominalPct     float64     `json:"nominal_pct"`
+	ActualRisk     float64     `json:"actual_risk"`
+	ActualPct      float64     `json:"actual_pct"`
+	GapRisk        float64     `json:"gap_risk"`
+	GapPct         float64     `json:"gap_pct"`
+	GapScenarioPct float64     `json:"gap_scenario_pct"`
+	StressRows     []StressRow `json:"stress_rows"`
+	Events         []string    `json:"events"`
+	Warnings       []string    `json:"warnings"`
+}
+
+// Plan 次日操作计划。
+type Plan struct {
+	AsOf           string        `json:"asof"`
+	GeneratedAt    string        `json:"generated_at"`
+	MarketText     string        `json:"market_text"`
+	AllowNew       bool          `json:"allow_new"`
+	RiskScale      float64       `json:"risk_scale"`
+	Equity         float64       `json:"equity"`
+	Cash           float64       `json:"cash"`
+	Drawdown       float64       `json:"drawdown"`
+	Exits          []Order       `json:"exits"`
+	Entries        []Order       `json:"entries"`
+	Blocked        []string      `json:"blocked"`
+	Notes          []string      `json:"notes"`
+	Portfolio      PortfolioRisk `json:"portfolio"`
+	HoldingsAdvice []StopAdvice  `json:"holdings_advice"`
+	AINote         string        `json:"ai_note"`
+}
+
+// StrategyStats 单个策略的历史统计（贝叶斯收缩后）。
+type StrategyStats struct {
+	Strategy      string   `json:"strategy"`
+	Name          string   `json:"name"`
+	Count         int      `json:"count"`
+	Wins          int      `json:"wins"`
+	Losses        int      `json:"losses"`
+	WinRate       float64  `json:"win_rate"`
+	ShrunkWinRate float64  `json:"shrunk_win_rate"`
+	AvgWin        float64  `json:"avg_win"`
+	AvgLoss       float64  `json:"avg_loss"`
+	Payoff        *float64 `json:"payoff"`
+	Expectancy    float64  `json:"expectancy"`
+	ProfitFactor  *float64 `json:"profit_factor"`
+	Streak        int      `json:"streak"`
+	Weight        float64  `json:"weight"`
+	Scale         float64  `json:"scale"`
+	Status        string   `json:"status"`
+	Reason        string   `json:"reason"`
+}
+
+// Cooled 连续亏损，风险预算临时下调。
+func (s StrategyStats) Cooled() bool { return s.Status == "cooloff" }
+
+// Disabled 连续亏损，停用新开仓。
+func (s StrategyStats) Disabled() bool { return s.Status == "disabled" }
+
+// StrategyName 策略中文名。
+var StrategyName = map[string]string{
+	"trend":  "趋势突破",
+	"swing":  "回踩均线",
+	"wash":   "洗盘确认",
+	"panic":  "情绪修复",
+	"range":  "区间低吸",
+	"manual": "手工记账",
+}
+
+// StrategyLabel 返回策略中文名，缺省回退到代码。
+func StrategyLabel(key string) string {
+	if v, ok := StrategyName[key]; ok {
+		return v
+	}
+	return key
+}
+
+// Candidate 指数成分股筛选候选。
+type Candidate struct {
+	Symbol      string   `json:"symbol"`
+	Name        string   `json:"name"`
+	Exchange    string   `json:"exchange"`
+	Sector      string   `json:"sector"`
+	Price       float64  `json:"price"`
+	Pct20       float64  `json:"pct20"`
+	Pct60       float64  `json:"pct60"`
+	Volatility  float64  `json:"volatility"`
+	AvgAmount   float64  `json:"avg_amount"`
+	CorrMax     *float64 `json:"corr_max"`
+	CorrSymbol  string   `json:"corr_symbol"`
+	CorrName    string   `json:"corr_name"`
+	Events      string   `json:"events"`
+	Score       float64  `json:"score"`
+	ListingDays int      `json:"listing_days"`
+}
+
+// Rejected 筛选未通过的条目。
+type Rejected struct {
+	Symbol string `json:"symbol"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// ScreenResult 筛选结果。
+type ScreenResult struct {
+	IndexLabel string      `json:"index_label"`
+	Days       int         `json:"days"`
+	Checked    int         `json:"checked"`
+	Passed     []Candidate `json:"passed"`
+	Rejected   []Rejected  `json:"rejected"`
+	Notes      []string    `json:"notes"`
+}

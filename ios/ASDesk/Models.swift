@@ -1,0 +1,520 @@
+import Foundation
+
+// Go 内核通过 JSON 返回数据。这里只声明 App 实际用到的字段，
+// 其余字段会被 JSONDecoder 忽略；可能为 null 的数组保持可选，避免空账本解码失败。
+
+struct Watch: Codable, Identifiable, Hashable {
+    let symbol: String
+    let name: String
+    let exchange: String
+    let sector: String
+    var id: String { symbol }
+
+    var exchangeLabel: String {
+        switch exchange {
+        case "sh": return "沪"
+        case "sz": return "深"
+        case "bj": return "北"
+        default: return exchange.uppercased()
+        }
+    }
+}
+
+struct Settings: Codable {
+    var capital: Double
+    var maxWatchlist: Int
+    var riskHigh: Double
+    var riskMid: Double
+    var riskLow: Double
+    var maxSingle: Double
+    var maxSector: Double
+    var maxPositions: Int
+    var maxNewPerDay: Int
+    var cashFloor: Double
+    var maxGross: Double
+    var minStopPct: Double
+    var maxStopPct: Double
+    var minR: Double
+    var minEv: Double
+    var topN: Int
+    var ddHalf: Double
+    var ddHalt: Double
+    var dailyLossHalt: Double
+    var lossStreakHalt: Int
+    var timeStopDays: Int
+    var panicHoldDays: Int
+    var minBars: Int
+    var warmup: Int
+    var maxGap: Double
+    var staleDays: Int
+    var commission: Double
+    var minCommission: Double
+    var stamp: Double
+    var transfer: Double
+    var slippage: Double
+    var autoPaper: Bool
+    var useNews: Bool
+    var autoEvents: Bool
+    var reminderEnabled: Bool
+    var reminderTime: String
+    var deepseekKey: String
+    var deepseekBaseUrl: String
+    var deepseekModel: String
+    var dataDir: String
+    var screenWorkers: Int
+}
+
+struct Account: Codable {
+    var cash: Double
+    var peakEquity: Double
+    var lastEquity: Double
+    var dayPnlPct: Double
+    var lossStreak: Int
+}
+
+struct Position: Codable, Identifiable {
+    var symbol: String
+    var name: String
+    var sector: String
+    var qty: Int
+    var avgCost: Double
+    var stop: Double
+    var target: Double
+    var strategy: String
+    var openedOn: String
+    var entryPrice: Double
+    var halfTaken: Bool
+    var costTotal: Double
+    var lastPrice: Double
+    var id: String { symbol }
+
+    var effectivePrice: Double { lastPrice > 0 ? lastPrice : (avgCost > 0 ? avgCost : entryPrice) }
+    var pnlPct: Double { avgCost > 0 ? effectivePrice / avgCost - 1 : 0 }
+    var marketValue: Double { effectivePrice * Double(qty) }
+}
+
+struct Trade: Codable, Identifiable {
+    var id: Int
+    var ts: String
+    var symbol: String
+    var name: String
+    var side: String
+    var price: Double
+    var qty: Int
+    var fee: Double
+    var pnl: Double?
+    var strategy: String
+    var note: String
+}
+
+struct PendingOrder: Codable, Identifiable {
+    var id: Int
+    var planCreated: String
+    var planAsof: String
+    var symbol: String
+    var name: String
+    var side: String
+    var qty: Int
+    var refPrice: Double
+    var stop: Double
+    var target: Double
+    var strategy: String
+    var reason: String
+    var sector: String
+    var stage: String
+    var stopAfter: Double
+    var exitKind: String
+    var lastAttempt: String
+
+    var isBuy: Bool { side.uppercased() == "BUY" }
+}
+
+struct Order: Codable, Identifiable {
+    var symbol: String
+    var name: String
+    var side: String
+    var qty: Int
+    var refPrice: Double
+    var stop: Double
+    var target: Double
+    var strategy: String
+    var reason: String
+    var riskCash: Double
+    var positionPct: Double
+    var ev: Double
+    var sector: String
+    var stage: String
+    var stopAfter: Double
+    var exitKind: String
+    var riskNote: String
+    var id: String { "\(side)-\(symbol)-\(qty)" }
+
+    var rMultiple: Double {
+        let risk = refPrice - stop
+        guard risk > 0 else { return 0 }
+        return (target - refPrice) / risk
+    }
+}
+
+struct SectorRow: Codable, Identifiable {
+    var sector: String
+    var value: Double
+    var pct: Double
+    var names: [String]?
+    var id: String { sector }
+}
+
+struct StressRow: Codable, Identifiable {
+    var symbol: String
+    var name: String
+    var kind: String
+    var limitLoss: Double
+    var id: String { "\(kind)-\(symbol)" }
+}
+
+struct PortfolioRisk: Codable {
+    var equity: Double?
+    var gross: Double?
+    var grossPct: Double?
+    var cashPct: Double?
+    var beta: Double?
+    var corrAvg: Double?
+    var corrMax: Double?
+    var corrPair: String?
+    var sectors: [SectorRow]?
+    var nominalRisk: Double?
+    var nominalPct: Double?
+    var actualRisk: Double?
+    var actualPct: Double?
+    var gapRisk: Double?
+    var gapPct: Double?
+    var gapScenarioPct: Double?
+    var stressRows: [StressRow]?
+    var events: [String]?
+    var warnings: [String]?
+}
+
+struct MarketState: Codable {
+    var trend: String?
+    var strength: Int?
+    var pct20: Double?
+    var aboveMa250: Bool?
+    var scale: Double?
+    var allowNew: Bool?
+    var reason: String?
+    var panicOnly: Bool?
+}
+
+struct StopAdvice: Codable {
+    var symbol: String
+    var name: String
+    var price: Double
+    var atr: Double
+    var support: Double
+    var current: Double
+    var technical: Double
+    var suggested: Double
+    var distancePct: Double
+    var riskCash: Double
+    var riskPct: Double
+    var reason: String
+}
+
+struct Plan: Codable {
+    var asof: String
+    var generatedAt: String
+    var marketText: String
+    var allowNew: Bool
+    var riskScale: Double
+    var equity: Double
+    var cash: Double
+    var drawdown: Double
+    var exits: [Order]?
+    var entries: [Order]?
+    var blocked: [String]?
+    var notes: [String]?
+    var portfolio: PortfolioRisk?
+    var holdingsAdvice: [StopAdvice]?
+    var aiNote: String
+}
+
+struct StrategyStats: Codable, Identifiable {
+    var strategy: String
+    var name: String
+    var count: Int
+    var wins: Int
+    var losses: Int
+    var winRate: Double
+    var shrunkWinRate: Double
+    var avgWin: Double
+    var avgLoss: Double
+    var payoff: Double?
+    var expectancy: Double
+    var profitFactor: Double?
+    var streak: Int
+    var weight: Double
+    var scale: Double
+    var status: String
+    var reason: String
+    var id: String { strategy }
+
+    var statusLabel: String {
+        switch status {
+        case "cooloff": return "冷却"
+        case "disabled": return "停用"
+        default: return "正常"
+        }
+    }
+}
+
+struct ReviewSummary: Codable {
+    var closed: Int
+    var winRate: Double
+    var totalPnl: Double
+    var rows: [StrategyStats]?
+    var text: String
+}
+
+struct StatusSnapshot: Codable {
+    var equity: Double
+    var cash: Double
+    var gross: Double
+    var drawdown: Double
+    var positions: [Position]?
+    var pending: [PendingOrder]?
+    var plan: Plan?
+    var warnings: [String]?
+    var text: String
+}
+
+struct DeskState: Codable {
+    var settings: Settings
+    var watchlist: [Watch]?
+    var positions: [Position]?
+    var account: Account
+    var trades: [Trade]?
+    var pending: [PendingOrder]?
+    var plan: Plan?
+    var planText: String
+    var status: StatusSnapshot
+    var review: ReviewSummary
+}
+
+struct QualityFlag: Codable {
+    var symbol: String?
+    var missing: Bool?
+    var suspended: Bool?
+    var limitUp: Bool?
+    var limitDown: Bool?
+    var anomaly: Bool?
+    var staleDays: Int?
+    var notes: [String]?
+}
+
+struct CardFacts: Codable {
+    var barDate: String?
+    var close: Double?
+    var pct20: Double?
+    var pct60: Double?
+    var volumeRatio: Double?
+    var rsi: Double?
+    var atr: Double?
+    var atrPct: Double?
+    var ma20: Double?
+    var ma60: Double?
+    var quality: QualityFlag?
+}
+
+struct Signal: Codable {
+    var symbol: String
+    var name: String
+    var strategy: String
+    var stage: String
+    var score: Double
+    var price: Double
+    var stop: Double
+    var target: Double
+    var reason: String
+    var sector: String
+}
+
+struct SignalCard: Codable {
+    var symbol: String
+    var name: String
+    var sector: String
+    var facts: CardFacts
+    var market: MarketState?
+    var signal: Signal?
+    var position: Position?
+    var entry: Order?
+    var exit: Order?
+    var planStatus: String
+    var blocked: [String]?
+    var portfolio: PortfolioRisk?
+    var events: [EventRisk]?
+    var eventNote: String
+    var conclusion: String
+    var text: String
+}
+
+struct EventRisk: Codable, Identifiable {
+    var symbol: String
+    var kind: String
+    var title: String
+    var date: String
+    var severity: String
+    var url: String
+    var id: String { "\(kind)-\(symbol)-\(date)-\(title)" }
+}
+
+struct Quote: Codable, Identifiable {
+    var symbol: String
+    var name: String?
+    var price: Double
+    var open: Double
+    var prevClose: Double
+    var high: Double
+    var low: Double
+    var volume: Double
+    var amount: Double
+    var time: String
+    var id: String { symbol }
+    var pct: Double { prevClose > 0 ? price / prevClose - 1 : 0 }
+}
+
+struct EquityPoint: Codable {
+    var date: String
+    var equity: Double
+    var cash: Double
+    var peak: Double
+    var dd: Double
+}
+
+struct UnfilledOrder: Codable, Identifiable {
+    var symbol: String
+    var name: String
+    var side: String
+    var qty: Int
+    var refPrice: Double
+    var reason: String
+    var id: String { "\(side)-\(symbol)" }
+}
+
+struct BacktestResult: Codable {
+    var startCash: Double
+    var finalEquity: Double
+    var maxDrawdown: Double
+    var trades: [Trade]?
+    var equityCurve: [EquityPoint]?
+    var benchmarkCurve: [EquityPoint]?
+    var benchmarkReturn: Double
+    var unfilled: [UnfilledOrder]?
+
+    var returnPct: Double { startCash > 0 ? finalEquity / startCash - 1 : 0 }
+    var closedTrades: [Trade] { (trades ?? []).filter { $0.side == "SELL" && $0.pnl != nil } }
+    var winRate: Double {
+        let closed = closedTrades
+        guard !closed.isEmpty else { return 0 }
+        return Double(closed.filter { ($0.pnl ?? 0) > 0 }.count) / Double(closed.count)
+    }
+}
+
+struct Candidate: Codable, Identifiable {
+    var symbol: String
+    var name: String
+    var exchange: String
+    var sector: String
+    var price: Double
+    var pct20: Double
+    var pct60: Double
+    var volatility: Double
+    var avgAmount: Double
+    var corrMax: Double?
+    var corrSymbol: String
+    var corrName: String
+    var events: String
+    var score: Double
+    var listingDays: Int
+    var id: String { symbol }
+}
+
+struct Rejected: Codable, Identifiable {
+    var symbol: String
+    var name: String
+    var reason: String
+    var id: String { "\(symbol)-\(reason)" }
+}
+
+struct ScreenResult: Codable {
+    var indexLabel: String
+    var days: Int
+    var checked: Int
+    var passed: [Candidate]?
+    var rejected: [Rejected]?
+    var notes: [String]?
+}
+
+struct IntradayAlert: Codable, Identifiable {
+    var kind: String
+    var symbol: String
+    var name: String
+    var message: String
+    var id: String { "\(kind)-\(symbol)" }
+}
+
+struct IntradayResult: Codable {
+    var generatedAt: String
+    var quotes: [String: Quote]?
+    var alerts: [IntradayAlert]?
+    var fresh: [IntradayAlert]?
+    var checklist: [String]?
+    var text: String
+    var skipped: Bool
+    var reason: String
+    var tradingDay: Bool
+    var inSession: Bool
+    var needsNotice: Bool
+}
+
+// 各个桥接方法的 data 形状
+struct ScanPayload: Codable {
+    var plan: Plan
+    var text: String
+}
+
+struct BookPayload: Codable {
+    var positions: [Position]?
+    var trades: [Trade]?
+    var text: String
+}
+
+struct StopAdvicePayload: Codable {
+    var advice: StopAdvice
+    var text: String
+}
+
+struct BacktestPayload: Codable {
+    var result: BacktestResult
+    var text: String
+}
+
+struct ScreenPayload: Codable {
+    var result: ScreenResult
+    var text: String
+}
+
+struct WatchCommandPayload: Codable {
+    var handled: Bool
+    var message: String
+}
+
+struct CalendarPayload: Codable {
+    var tradingDay: Bool
+    var inSession: Bool
+    var auction: Bool
+    var now: String
+}
+
+struct GenericMessagePayload: Codable {
+    var text: String?
+}

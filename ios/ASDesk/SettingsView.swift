@@ -1,0 +1,298 @@
+import SwiftUI
+import UIKit
+
+struct SettingsView: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var draft = SettingsDraft()
+    @State private var showReset = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    numberRow("初始资金", text: $draft.capital, suffix: "元")
+                    numberRow("最多持仓", text: $draft.maxPositions, suffix: "只")
+                    numberRow("每日新开仓", text: $draft.maxNewPerDay, suffix: "笔")
+                    numberRow("单票上限", text: $draft.maxSinglePct, suffix: "%")
+                    numberRow("板块上限", text: $draft.maxSectorPct, suffix: "%")
+                    numberRow("最低现金", text: $draft.cashFloorPct, suffix: "%")
+                    numberRow("总仓位上限", text: $draft.maxGrossPct, suffix: "%")
+                } header: {
+                    Text("资金与仓位")
+                } footer: {
+                    Text("这些是硬约束。计划生成时先检查现金底线、单票和板块集中度，再决定买多少。")
+                }
+
+                Section {
+                    numberRow("高赢面风险", text: $draft.riskHighPct, suffix: "%")
+                    numberRow("中赢面风险", text: $draft.riskMidPct, suffix: "%")
+                    numberRow("低赢面风险", text: $draft.riskLowPct, suffix: "%")
+                    numberRow("最小止损", text: $draft.minStopPct, suffix: "%")
+                    numberRow("最大止损", text: $draft.maxStopPct, suffix: "%")
+                    numberRow("最低盈亏比", text: $draft.minR, suffix: "R")
+                    numberRow("最低赢面", text: $draft.minEV, suffix: "分")
+                } header: {
+                    Text("风险预算")
+                } footer: {
+                    Text("单笔风险按止损距离倒推股数。不要为了多买而放大止损。")
+                }
+
+                Section {
+                    numberRow("开盘偏离放弃", text: $draft.maxGapPct, suffix: "%")
+                    numberRow("行情过期", text: $draft.staleDays, suffix: "天")
+                    numberRow("时间止损", text: $draft.timeStopDays, suffix: "天")
+                    numberRow("单日亏损停机", text: $draft.dailyLossHaltPct, suffix: "%")
+                    numberRow("回撤减半", text: $draft.ddHalfPct, suffix: "%")
+                    numberRow("回撤停机", text: $draft.ddHaltPct, suffix: "%")
+                } header: {
+                    Text("执行与熔断")
+                }
+
+                Section {
+                    Toggle("自动填写模拟盘", isOn: $draft.autoPaper)
+                    Toggle("检查公告事件", isOn: $draft.useNews)
+                    Toggle("自动检查解禁", isOn: $draft.autoEvents)
+                    Toggle("每日计划提醒", isOn: $draft.reminderEnabled)
+                    HStack {
+                        Text("提醒时间")
+                        Spacer()
+                        TextField("15:35", text: $draft.reminderTime)
+                            .keyboardType(.numbersAndPunctuation)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 80)
+                    }
+                } header: {
+                    Text("自动化")
+                } footer: {
+                    Text("App 不常驻后台。提醒只负责叫你打开 App；检查仍在打开后手动或前台定时完成。")
+                }
+
+                Section {
+                    SecureField("DeepSeek API Key（可选）", text: $draft.deepseekKey)
+                    TextField("模型", text: $draft.deepseekModel)
+                } header: {
+                    Text("可选模型解释")
+                } footer: {
+                    Text("模型只解释已经生成的计划，不能新增股票、改股数、改止损。密钥保存在本机 Documents 的 settings.json。")
+                }
+
+                Section {
+                    HStack {
+                        Text("通知权限")
+                        Spacer()
+                        Text(model.notificationsEnabled ? "已开启" : "未开启")
+                            .foregroundStyle(model.notificationsEnabled ? Theme.down : .secondary)
+                    }
+                    Button("请求通知权限") { model.requestNotificationPermission() }
+                } header: {
+                    Text("通知")
+                }
+
+                Section {
+                    Text(model.state?.settings.dataDir ?? "—")
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                    Button("复制数据目录") {
+                        UIPasteboard.general.string = model.state?.settings.dataDir
+                        model.toast("数据目录已复制")
+                    }
+                    NavigationLink("数据说明") { DataNotesView() }
+                } header: {
+                    Text("本机数据")
+                } footer: {
+                    Text("账本、设置和行情缓存都是 App Documents 里的 JSON 文件。没有云端、没有 Telegram、没有远程服务器。")
+                }
+
+                Section {
+                    Button("清空账本并恢复默认自选", role: .destructive) {
+                        showReset = true
+                    }
+                } footer: {
+                    Text("会删除持仓、成交、计划、挂单和权益曲线。设置保留。操作不可撤销。")
+                }
+
+                Section {
+                    LabeledContent("版本", value: "1.0.0")
+                    LabeledContent("内核", value: "Go / gomobile")
+                    Text("研究工具，不构成投资建议。所有交易由使用人自行决策并承担结果。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("关于")
+                }
+            }
+            .navigationTitle("设置")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") { save() }
+                }
+            }
+            .onAppear {
+                if let settings = model.state?.settings {
+                    draft = SettingsDraft(settings: settings)
+                }
+            }
+            .confirmationDialog("清空账本？", isPresented: $showReset, titleVisibility: .visible) {
+                Button("确认清空", role: .destructive) {
+                    model.resetAll()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("持仓、成交、计划、挂单和权益曲线都会删除，不能恢复。")
+            }
+        }
+    }
+
+    private func save() {
+        let patch: [String: Any] = [
+            "capital": draft.double(draft.capital, fallback: 100_000),
+            "max_positions": draft.int(draft.maxPositions, fallback: 5),
+            "max_new_per_day": draft.int(draft.maxNewPerDay, fallback: 2),
+            "max_single": draft.double(draft.maxSinglePct, fallback: 18) / 100,
+            "max_sector": draft.double(draft.maxSectorPct, fallback: 30) / 100,
+            "cash_floor": draft.double(draft.cashFloorPct, fallback: 25) / 100,
+            "max_gross": draft.double(draft.maxGrossPct, fallback: 75) / 100,
+            "risk_high": draft.double(draft.riskHighPct, fallback: 0.8) / 100,
+            "risk_mid": draft.double(draft.riskMidPct, fallback: 0.5) / 100,
+            "risk_low": draft.double(draft.riskLowPct, fallback: 0.35) / 100,
+            "min_stop_pct": draft.double(draft.minStopPct, fallback: 2) / 100,
+            "max_stop_pct": draft.double(draft.maxStopPct, fallback: 8) / 100,
+            "min_r": draft.double(draft.minR, fallback: 1.8),
+            "min_ev": draft.double(draft.minEV, fallback: 66),
+            "max_gap": draft.double(draft.maxGapPct, fallback: 1.5) / 100,
+            "stale_days": draft.int(draft.staleDays, fallback: 7),
+            "time_stop_days": draft.int(draft.timeStopDays, fallback: 12),
+            "daily_loss_halt": draft.double(draft.dailyLossHaltPct, fallback: 2.5) / 100,
+            "dd_half": draft.double(draft.ddHalfPct, fallback: 8) / 100,
+            "dd_halt": draft.double(draft.ddHaltPct, fallback: 12) / 100,
+            "auto_paper": draft.autoPaper,
+            "use_news": draft.useNews,
+            "auto_events": draft.autoEvents,
+            "reminder_enabled": draft.reminderEnabled,
+            "reminder_time": draft.reminderTime,
+            "deepseek_key": draft.deepseekKey,
+            "deepseek_model": draft.deepseekModel
+        ]
+        model.applySettings(patch)
+    }
+
+    private func numberRow(_ title: String, text: Binding<String>, suffix: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            TextField("", text: text)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 90)
+            Text(suffix).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct SettingsDraft {
+    var capital = "100000"
+    var maxPositions = "5"
+    var maxNewPerDay = "2"
+    var maxSinglePct = "18"
+    var maxSectorPct = "30"
+    var cashFloorPct = "25"
+    var maxGrossPct = "75"
+    var riskHighPct = "0.8"
+    var riskMidPct = "0.5"
+    var riskLowPct = "0.35"
+    var minStopPct = "2"
+    var maxStopPct = "8"
+    var minR = "1.8"
+    var minEV = "66"
+    var maxGapPct = "1.5"
+    var staleDays = "7"
+    var timeStopDays = "12"
+    var dailyLossHaltPct = "2.5"
+    var ddHalfPct = "8"
+    var ddHaltPct = "12"
+    var autoPaper = true
+    var useNews = true
+    var autoEvents = true
+    var reminderEnabled = true
+    var reminderTime = "15:35"
+    var deepseekKey = ""
+    var deepseekModel = "deepseek-chat"
+
+    init() {}
+
+    init(settings: Settings) {
+        capital = SettingsDraft.plain(settings.capital)
+        maxPositions = "\(settings.maxPositions)"
+        maxNewPerDay = "\(settings.maxNewPerDay)"
+        maxSinglePct = SettingsDraft.plain(settings.maxSingle * 100)
+        maxSectorPct = SettingsDraft.plain(settings.maxSector * 100)
+        cashFloorPct = SettingsDraft.plain(settings.cashFloor * 100)
+        maxGrossPct = SettingsDraft.plain(settings.maxGross * 100)
+        riskHighPct = SettingsDraft.plain(settings.riskHigh * 100)
+        riskMidPct = SettingsDraft.plain(settings.riskMid * 100)
+        riskLowPct = SettingsDraft.plain(settings.riskLow * 100)
+        minStopPct = SettingsDraft.plain(settings.minStopPct * 100)
+        maxStopPct = SettingsDraft.plain(settings.maxStopPct * 100)
+        minR = SettingsDraft.plain(settings.minR)
+        minEV = SettingsDraft.plain(settings.minEv)
+        maxGapPct = SettingsDraft.plain(settings.maxGap * 100)
+        staleDays = "\(settings.staleDays)"
+        timeStopDays = "\(settings.timeStopDays)"
+        dailyLossHaltPct = SettingsDraft.plain(settings.dailyLossHalt * 100)
+        ddHalfPct = SettingsDraft.plain(settings.ddHalf * 100)
+        ddHaltPct = SettingsDraft.plain(settings.ddHalt * 100)
+        autoPaper = settings.autoPaper
+        useNews = settings.useNews
+        autoEvents = settings.autoEvents
+        reminderEnabled = settings.reminderEnabled
+        reminderTime = settings.reminderTime
+        deepseekKey = settings.deepseekKey
+        deepseekModel = settings.deepseekModel
+    }
+
+    func double(_ text: String, fallback: Double) -> Double {
+        Double(text.replacingOccurrences(of: ",", with: "")) ?? fallback
+    }
+
+    func int(_ text: String, fallback: Int) -> Int {
+        Int(text) ?? fallback
+    }
+
+    private static func plain(_ value: Double) -> String {
+        var text = String(format: "%.4f", value)
+        while text.contains(".") && text.last == "0" { text.removeLast() }
+        if text.last == "." { text.removeLast() }
+        return text
+    }
+}
+
+struct DataNotesView: View {
+    var body: some View {
+        List {
+            Section("文件") {
+                note("settings.json", "资金、风险参数、提醒和可选模型配置。")
+                note("state.json", "自选池、持仓、成交、账户、计划、挂单、权益曲线和告警去重标记。")
+                note("cache/*.json", "每只股票的日线缓存，断网时用来标注过期并兜底。")
+            }
+            Section("设计选择") {
+                Text("内核不依赖 Python、数据库或云服务器。日线来自腾讯，失败时回退新浪；公告和解禁来自东方财富。只有可选的 DeepSeek 解释会调用外部模型。")
+                    .font(.footnote)
+                Text("行情接口可能变更。若扫描持续失败，先用电脑运行 deskcli scan --refresh 检查网络和接口。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Section("备份") {
+                Text("可以在系统“文件”App 的“我的 iPhone / ASDesk”里复制整个数据目录。恢复时先退出 App，再覆盖文件。")
+                    .font(.footnote)
+            }
+        }
+        .navigationTitle("数据说明")
+    }
+
+    private func note(_ name: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(name).font(.caption.monospaced())
+            Text(text).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}

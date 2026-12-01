@@ -1,0 +1,148 @@
+package engine
+
+import (
+	"fmt"
+	"math"
+	"strings"
+)
+
+// StatusSnapshot 一屏状态，只读，不联网。
+type StatusSnapshot struct {
+	Equity    float64        `json:"equity"`
+	Cash      float64        `json:"cash"`
+	Gross     float64        `json:"gross"`
+	Drawdown  float64        `json:"drawdown"`
+	Positions []Position     `json:"positions"`
+	Pending   []PendingOrder `json:"pending"`
+	Plan      *Plan          `json:"plan,omitempty"`
+	Warnings  []string       `json:"warnings"`
+	Text      string         `json:"text"`
+}
+
+func positionsValue(positions []Position) float64 {
+	total := 0.0
+	for _, pos := range positions {
+		price := pos.LastPrice
+		if price <= 0 {
+			price = pos.AvgCost
+		}
+		if price <= 0 {
+			price = pos.EntryPrice
+		}
+		total += price * float64(pos.Qty)
+	}
+	return total
+}
+
+// BuildStatus 生成账户、持仓、挂单与最新计划摘要。
+func BuildStatus(store *Store, s Settings) StatusSnapshot {
+	account := store.Account(s.Capital)
+	positions := store.Positions()
+	pending := store.PendingOrders()
+	latest, hasPlan := store.LatestPlan()
+	var plan *Plan
+	if hasPlan {
+		copyPlan := latest.Plan
+		plan = &copyPlan
+	}
+	gross := positionsValue(positions)
+	equity := account.Cash + gross
+	peak := math.Max(account.PeakEquity, equity)
+	if peak <= 0 {
+		peak = equity
+	}
+	drawdown := 0.0
+	if peak > 0 {
+		drawdown = equity/peak - 1
+	}
+	lines := []string{"【今日状态】"}
+	lines = append(lines, fmt.Sprintf("权益 ¥%.0f  现金 ¥%.0f  持仓市值 ¥%.0f  回撤 %.1f%%",
+		equity, account.Cash, gross, drawdown*100))
+	if plan != nil {
+		lines = append(lines, fmt.Sprintf("计划 %s（生成 %s）：%d 买 / %d 卖，风险系数 %.2f",
+			blank(plan.AsOf), blank(plan.GeneratedAt), len(plan.Entries), len(plan.Exits), plan.RiskScale))
+		if plan.MarketText != "" {
+			lines = append(lines, "大盘："+plan.MarketText)
+		}
+		if risk := plan.Portfolio; risk.Equity > 0 || len(risk.Sectors) > 0 {
+			lines = append(lines, fmt.Sprintf("组合：Beta %s  相关性 %s  跌停情景 %.1f%%",
+				ptrText(risk.Beta, 2), ptrText(risk.CorrAvg, 2), risk.ActualPct))
+		}
+		if len(plan.Blocked) > 0 {
+			lines = append(lines, "计划限制："+plan.Blocked[0])
+		}
+	} else {
+		lines = append(lines, "计划：还没有。在计划页运行扫描，生成下一交易日计划。")
+	}
+	lines = append(lines, fmt.Sprintf("持仓 %d 只 / 待成交挂单 %d 笔", len(positions), len(pending)))
+	if len(positions) == 0 {
+		lines = append(lines, "当前空仓。")
+	}
+	for _, pos := range positions {
+		price := pos.LastPrice
+		if price <= 0 {
+			price = pos.AvgCost
+		}
+		if price <= 0 {
+			price = pos.EntryPrice
+		}
+		pnl := 0.0
+		if pos.AvgCost > 0 {
+			pnl = price/pos.AvgCost - 1
+		}
+		stopText := "未设置"
+		if pos.Stop > 0 {
+			stopText = fmt.Sprintf("%.2f", pos.Stop)
+		}
+		line := fmt.Sprintf("- %s(%s) %d股 现价 %.2f 成本 %.2f 浮盈 %+.1f%% 止损 %s",
+			pos.Name, pos.Symbol, pos.Qty, price, pos.AvgCost, pnl*100, stopText)
+		if pos.Stop > 0 && price > 0 {
+			line += fmt.Sprintf("（距现价 %.1f%%）", (price-pos.Stop)/price*100)
+		}
+		lines = append(lines, line)
+	}
+	if len(pending) > 0 {
+		preview := []string{}
+		for i, item := range pending {
+			if i >= 3 {
+				break
+			}
+			preview = append(preview, fmt.Sprintf("%s %s(%s) %d股", item.Side, item.Name, item.Symbol, item.Qty))
+		}
+		more := ""
+		if len(pending) > 3 {
+			more = fmt.Sprintf(" 等 %d 笔", len(pending))
+		}
+		lines = append(lines, "挂单："+strings.Join(preview, "；")+more)
+	}
+	warnings := []string{}
+	if drawdown <= -s.DDHalt {
+		warnings = append(warnings, fmt.Sprintf("回撤达到 %.0f%%，按纪律停止新开仓。", s.DDHalt*100))
+	} else if drawdown <= -s.DDHalf {
+		warnings = append(warnings, fmt.Sprintf("回撤达到 %.0f%%，风险预算应减半。", s.DDHalf*100))
+	}
+	if plan != nil {
+		for i, warning := range plan.Portfolio.Warnings {
+			if i >= 2 {
+				break
+			}
+			warnings = append(warnings, warning)
+		}
+	}
+	for _, warning := range warnings {
+		lines = append(lines, "⚠️ "+warning)
+	}
+	lines = append(lines, "只读汇总，不自动下单。")
+	return StatusSnapshot{
+		Equity: round2(equity), Cash: round2(account.Cash), Gross: round2(gross),
+		Drawdown: round4(drawdown), Positions: positions, Pending: pending,
+		Plan: plan, Warnings: warnings, Text: strings.Join(lines, "\n"),
+	}
+}
+
+func blank(text string) string {
+	if text == "" {
+		return "—"
+	}
+	return text
+}

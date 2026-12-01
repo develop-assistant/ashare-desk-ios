@@ -1,0 +1,289 @@
+# 架构与数据流
+
+## 1. 总览
+
+```
+┌─────────────────────────────────────────────────────────┐
+│ SwiftUI App (ios/ASDesk)                                │
+│ 计划 / 持仓 / 自选 / 复盘 / 设置                         │
+│ 本地通知、表单、展示、JSON 解码                          │
+└───────────────────────┬─────────────────────────────────┘
+                        │ 字符串 JSON（ok/message/data）
+┌───────────────────────▼─────────────────────────────────┐
+│ gomobile 桥接层 (core/mobile)                            │
+│ 只暴露 string / bool / float64 / int 方法                │
+└───────────────────────┬─────────────────────────────────┘
+                        │ Go 调用
+┌───────────────────────▼─────────────────────────────────┐
+│ 确定性交易内核 (core/engine)                             │
+│ 行情 → 指标 → 策略 → 市场状态 → 风险 → 计划 → 账本      │
+│ 事件、盘中告警、模拟盘、复盘、回测、筛选                 │
+└───────────────┬─────────────────────┬───────────────────┘
+                │ HTTP(S)             │ 原子 JSON 文件
+       腾讯 / 新浪 / 东方财富      Documents/ASDeskData
+```
+
+设计原则：
+
+1. **决策不经过大模型。** DeepSeek 只看到已经生成的计划，只返回解释文本。
+2. **主流程可离线验证。** 同一套 Go 内核由 `deskcli` 在 macOS/Linux 上运行。
+3. **单写者账本。** 所有写入回内存后原子落盘，App 被杀不会留下半截 `state.json`。
+4. **接口不可信。** 行情缺失、停牌、过期、涨跌停、异常都会进入数据质量检查，而不是静默补零。
+5. **界面上没有“自动交易”开关。** 没有券商 API，不存在误触自动下单的路径。
+
+---
+
+## 2. Go 内核模块
+
+`core/engine` 是单一 package，避免模块间循环依赖，同时保持与 Python 版模块的对应关系。
+
+| 文件 | 职责 |
+| --- | --- |
+| `model.go` | `Watch/Signal/Order/Position/Trade/Plan/...` 全部 JSON 模型 |
+| `settings.go` | 默认参数、字段持久化、首次安装灌入默认自选池 |
+| `series.go` | K 线 Frame、排序去重、切尾、丢弃未收盘日线 |
+| `indicators.go` | MA、MACD、RSI、KDJ、ATR、量比、20/60 日涨跌 |
+| `market.go` | 腾讯/新浪日线与快照、缓存、外盘、批量并发加载 |
+| `regime.go` | 沪深300趋势、强度、是否允许开新仓、风险系数 |
+| `strategies.go` | 五种确定性买点与卖出规则 |
+| `stats.go` | 策略胜率、盈亏比、期望、贝叶斯收缩、连亏冷却 |
+| `risk.go` | 涨跌停、手数、费用、滑点、硬过滤、仓位倒推、组合筛选 |
+| `quality.go` | 缺失、停牌、涨跌停、异常、过期 |
+| `exits.go` | 止损、目标、时间止损、情绪单持有期、半仓处理 |
+| `portfolio.go` | 板块、Beta、相关性、跳空、跌停压力测试 |
+| `events.go` | 东方财富公告与解禁风险 |
+| `contextrisk.go` | 外盘风险降档 |
+| `store.go` | JSON 账本、原子写、自选/持仓/成交/权益/计划/挂单/KV |
+| `journal.go` | 自然语言成交解析与计划一致性校验 |
+| `stops.go` | ATR/支撑位止损建议、只允许上移 |
+| `pending.go` | 待成交挂单文本与撤销 |
+| `watchlist.go` | 自选池增删改、名称/板块手工维护 |
+| `paper.go` | 本地模拟盘撮合、下一日挂单排队 |
+| `desk.go` | 汇总决策、权益标记、连续亏损 |
+| `service.go` | `Desk` 门面：Scan / Backtest / LoadState / Reset ... |
+| `card.go` | 单票信号卡 |
+| `report.go` | 计划、账本、回测、组合风险文本 |
+| `review.go` | 复盘统计；可选 DeepSeek 解释 |
+| `backtest.go` | 历史回放、成交、基准、滚动窗口、Bootstrap |
+| `screener.go` | 候选筛选 |
+| `status.go` | 一屏状态 |
+| `clock.go` | 固定北京时间；iOS 上 `time.Local` 会被 Go 设成 UTC |
+| `calendar.go` | 交易日历、集合竞价/交易时段判断 |
+| `intraday.go` | 持仓/挂单盘中告警、9:25 清单 |
+| `util.go` | 原子写 JSON、格式化、小工具 |
+
+---
+
+## 3. 一次扫描的数据流
+
+```
+用户点“生成计划”
+  │
+  ├─ LoadMarket
+  │   ├─ 沪深300：腾讯 sh000300 日线，最多 641 根/页，按日期向前翻页；失败回退新浪
+  │   ├─ 自选池：并发读取缓存；不新鲜或强制刷新则拉腾讯，失败回退新浪
+  │   ├─ 收盘前丢弃当天未完成日线
+  │   └─ 保存 cache/<symbol>.json
+  │
+  ├─ QualitySummary：缺失/停牌/涨跌停/异常/过期
+  ├─ LoadOverseas：恒生、美国指数，触发外盘降档
+  ├─ LoadEventRisks：公告、解禁（可选）
+  ├─ Decide
+  │   ├─ 市场状态（regime）→ allowNew / riskScale
+  │   ├─ 持仓退出规则（exits）
+  │   ├─ 五种策略信号（strategies）
+  │   ├─ 赢面（Expectancy）→ 排序
+  │   ├─ 硬过滤（Qualify）+ 数据质量
+  │   ├─ 仓位倒推（SizeOrder）
+  │   ├─ 单票/板块/总仓位/现金底线/持仓只数
+  │   ├─ 组合 Beta/相关性/跳空/跌停压力
+  │   └─ 生成先卖后买计划
+  │
+  ├─ FormatPlan：给人看的中文计划
+  ├─ AutoPaper：填写上一日模拟单，挂下一日条件单
+  └─ 写入 state.json + cache
+```
+
+**重要：** 扫描日收盘后生成“下一交易日”计划。买入参考价来自扫描日收盘，开盘偏离超过 `max_gap` 就放弃。卖出不受这个偏离限制。
+
+---
+
+## 4. 行情接口
+
+### 日线
+
+腾讯：
+
+```
+https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh600938,day,,2026-12-01,641,qfq
+```
+
+行格式：`[date, open, close, high, low, volume(手)]`，成交量 ×100 换算成股。单次最多返回约 641 根，Go 会用最早日期继续向前翻页，最多 8 页。
+
+新浪回退：
+
+```
+https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=sh600938&scale=240&ma=no&datalen=1023
+```
+
+新浪成交量单位是股。
+
+### 实时快照
+
+腾讯：
+
+```
+https://qt.gtimg.cn/q=sh600938,sz002236
+```
+
+关键字段：`3` 现价、`4` 昨收、`5` 今开、`6` 成交量、`30` 时间、`33` 最高、`34` 最低、`37` 成交额（万元）。
+
+新浪回退：
+
+```
+https://hq.sinajs.cn/list=sh600938,sz002236
+```
+
+字段：`1` 今开、`2` 昨收、`3` 现价、`4` 最高、`5` 最低、`8` 成交量、`9` 成交额。
+
+### 事件
+
+- 公告：`np-anotice-stock.eastmoney.com/api/security/ann`
+- 解禁：`datacenter-web.eastmoney.com/api/data/v1/get?...RPT_LIFT_STAGE...`
+
+事件是风险减分项，不是买卖信号来源。
+
+### 失败策略
+
+1. 日线请求失败：使用本地旧缓存，质量检查标记过期。
+2. 腾讯失败：新浪回退。
+3. 快照全失败：盘中检查直接提示“本轮不告警”，不拿日线假装实时。
+4. 沪深300腾讯失败：先用新浪 `sh000300` 回退；两边都失败才拒绝生成计划（“今天不做计划”）。
+5. 指数缓存缺失：交易日历退回工作日减固定假日。
+
+---
+
+## 5. 持久化
+
+数据目录由 iOS 传入 `Documents/ASDeskData`：
+
+```
+ASDeskData/
+├── settings.json          资金、风险、提醒、可选 DeepSeek
+├── state.json             账本与运行状态
+├── cache/
+│   ├── 000300.json        指数日线
+│   ├── 002236.json        个股日线
+│   └── ...
+```
+
+`state.json` 包含：
+
+- `watchlist` 自选池
+- `positions` 持仓
+- `trades` 成交
+- `account` 现金/峰值/单日盈亏/连亏
+- `equity` 每日权益曲线
+- `plans` 最近 200 份计划
+- `pending_orders` 本地模拟挂单
+- `kv` 告警去重、启动标记等
+- `watchlist_seeded` 首次灌入标记
+
+所有写入使用：
+
+1. 写 `*.tmp` 并调用 `fsync`；
+2. 用 `os.Rename` 原子替换目标文件；
+3. 目录项也尽量 `fsync`；
+4. 读取失败能明确报错，不吞掉损坏文件。
+
+没有 SQLite，没有 Core Data，没有云端同步。
+
+---
+
+## 6. 交易日历与盘中
+
+`clock.go`：
+
+- iOS 上的 Go 运行时会把 `time.Local` 强制设为 UTC（`zoneinfo_ios.go`）。
+- `engine.init()` 把 `time.Local` 固定为 UTC+8。
+- 所有“现在”都通过 `engine.Now()` 获取北京时间，避免交易日期、集合竞价、交易时段和计划落盘时间错一天。
+
+`calendar.go`：
+
+- 周末永远false。
+- 优先从 `cache/000300.json` 的日线日期提取真实交易日；缓存覆盖范围内，缺哪天就说明哪天休市。
+- 缓存范围外使用工作日减固定假日兜底。
+- 集合竞价：09:15–09:25。
+- 交易时段：09:15–11:30、13:00–15:00。
+
+`intraday.go` 只在以下情况提醒：
+
+- 持仓触及止损；接近跌停时提示“可能卖不出”。
+- 持仓达到目标。
+- 距止损不足 1%。
+- 买单开盘偏离参考价超过 `max_gap`，或接近涨停。
+- 卖单接近跌停，或触及挂单止损。
+- 9:25 集合竞价清单。
+
+同一交易日、同一标的、同一类告警只记一次，存于 `state.json` 的 `kv`。
+
+iOS 无法后台常驻，所以：
+
+- 前台每 90 秒检查一次（AppModel）。
+- 每日本地通知提醒打开 App。
+- 打开 App 后可手动“检查现在”。
+
+---
+
+## 7. gomobile 桥接
+
+`core/mobile/mobile.go`：
+
+- `ASNewMobile(dataDir)` 打开账本。
+- 方法只使用 gomobile 支持的类型：`string/bool/int/float64`。
+- 返回统一 JSON：
+
+```json
+{"ok": true, "message": "可选", "data": { ... }}
+{"ok": false, "message": "错误原因"}
+```
+
+这样 Swift 端不需要处理 Go 结构体的内存和生命周期，也不会受 gomobile 泛型限制。
+
+`gomobile bind` 生成的是静态 XCFramework（`.a`），所以 Xcode 只链接、不嵌入。`core/go.mod` 里的 `tool golang.org/x/mobile/cmd/gobind` 是当前 `gomobile bind` 的硬性依赖。
+
+App 端的 `Bridge.swift` 负责：
+
+- 用 `JSONDecoder.keyDecodingStrategy = .convertFromSnakeCase` 解码。
+- 把错误消息转成 `BridgeError`。
+- 所有 Go 调用放到后台队列，主线程只更新 SwiftUI 状态。
+
+---
+
+## 8. 回测
+
+`backtest.go` 使用与实盘计划相同的策略、风险、退出和费用模型：
+
+- 信号在收盘后产生；
+- 下一交易日开盘成交；
+- 买入/卖出都计算佣金、印花税、过户费和滑点；
+- 涨停买不到、跌停卖不出；
+- 记录未成交原因；
+- 基准为沪深300；
+- 输出权益曲线、最大回撤、夏普、卡玛、滚动窗口和 Bootstrap。
+
+限制：
+
+- 使用当前自选池，存在幸存者偏差。
+- 没有历史成分股、退市股、停牌重组细节。
+- 不应该用回测结果直接推未来收益。
+
+---
+
+## 9. 安全边界
+
+- App 没有券商 API、没有自动下单、没有云函数。
+- 模拟盘和真实账本分离；挂单只是本地条件单。
+- 强制记账 `force` 会绕过“计划一致性”检查，但仍受持仓只数、现金和组合约束（部分约束在 force 下放宽），且会留下“强制手工买入”记录。
+- DeepSeek Key 可选，只用于解释；请求内容不包含密钥，响应不参与决策。
+- 研究工具，不构成投资建议。

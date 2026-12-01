@@ -1,0 +1,447 @@
+import Foundation
+import SwiftUI
+import UserNotifications
+import Mobile
+
+struct AppAlert: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    @Published private(set) var bridge: ASMobile?
+    @Published var state: DeskState?
+    @Published var quotes: [String: Quote] = [:]
+    @Published var busy = false
+    @Published var banner: AppAlert?
+    @Published var toast: String?
+    @Published var card: SignalCard?
+    @Published var intraday: IntradayResult?
+    @Published var backtest: BacktestResult?
+    @Published var backtestText = ""
+    @Published var screenResult: ScreenResult?
+    @Published var screenText = ""
+    @Published var notificationsEnabled = false
+    @Published var startupError: String?
+
+    private var pollTimer: Timer?
+    private var toastWorkItem: DispatchWorkItem?
+
+    init() {
+        do {
+            bridge = try ASNewMobile(Bridge.appDataDirectory())
+            reload(showProgress: false)
+        } catch {
+            startupError = error.localizedDescription
+            banner = AppAlert(title: "内核启动失败", message: error.localizedDescription)
+        }
+    }
+
+    // MARK: - 读取
+
+    func reload(showProgress: Bool = true) {
+        guard let bridge else { return }
+        if showProgress { busy = true }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.loadState()
+            DispatchQueue.main.async {
+                defer { if showProgress { self.busy = false } }
+                do {
+                    let next: DeskState = try Bridge.decode(raw, as: DeskState.self)
+                    self.state = next
+                    self.configureNotifications()
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func refreshQuotes(showProgress: Bool = true) {
+        guard let bridge else { return }
+        if showProgress { busy = true }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.refreshQuotes()
+            DispatchQueue.main.async {
+                if showProgress { self.busy = false }
+                do {
+                    self.quotes = try Bridge.decode(raw, as: [String: Quote].self)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    // MARK: - 计划与交易
+
+    func scan(symbols: String = "", refresh: Bool = true, explain: Bool = false) {
+        guard let bridge, let settings = state?.settings else {
+            presentMessage("还没有加载设置，请稍后重试")
+            return
+        }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.scan(symbols, refresh: refresh, autoPaper: settings.autoPaper,
+                                  useEvents: settings.useNews || settings.autoEvents,
+                                  explain: explain, mock: false)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    let payload: ScanPayload = try Bridge.decode(raw, as: ScanPayload.self)
+                    self.toast("计划已生成：" + self.planHeadline(payload.plan))
+                    self.reload(showProgress: false)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func recordTrade(_ text: String, force: Bool) {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.recordText(text, force: force)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    let message = try Bridge.message(raw)
+                    self.toast(message)
+                    self.reload(showProgress: false)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func setStop(query: String, price: Double, auto: Bool) {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.setStop(query, price: auto ? 0 : price)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    self.toast(try Bridge.message(raw))
+                    self.reload(showProgress: false)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func advice(query: String) {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.stopAdvice(query)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    let payload: StopAdvicePayload = try Bridge.decode(raw, as: StopAdvicePayload.self)
+                    self.banner = AppAlert(title: "\(payload.advice.name) 止损建议", message: payload.text)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func cancelPending(query: String) {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.cancelPending(query)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    self.toast(try Bridge.message(raw))
+                    self.reload(showProgress: false)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func loadCard(query: String) {
+        guard let bridge, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.card(query, includeEvents: true)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    self.card = try Bridge.decode(raw, as: SignalCard.self)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    // MARK: - 自选
+
+    func addWatch(symbol: String, name: String, sector: String) {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.addWatch(symbol, name: name, sector: sector, exchange: "")
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    self.toast(try Bridge.message(raw))
+                    self.reload(showProgress: false)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func updateWatch(symbol: String, name: String, sector: String) {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.updateWatch(symbol, name: name, sector: sector, exchange: "")
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    self.toast(try Bridge.message(raw))
+                    self.reload(showProgress: false)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func deleteWatch(symbol: String) {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.deleteWatch(symbol)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    self.toast(try Bridge.message(raw))
+                    self.reload(showProgress: false)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    // MARK: - 研究
+
+    func runBacktest(years: Double, start: String, end: String, refresh: Bool) {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.backtest(years, start: start, end: end, refresh: refresh)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    let payload: BacktestPayload = try Bridge.decode(raw, as: BacktestPayload.self)
+                    self.backtest = payload.result
+                    self.backtestText = payload.text
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func runScreen(symbols: String, days: Int, top: Int, limit: Int) {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.screen(symbols, days: days, top: top, limit: limit, refresh: true)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    let payload: ScreenPayload = try Bridge.decode(raw, as: ScreenPayload.self)
+                    self.screenResult = payload.result
+                    self.screenText = payload.text
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    // MARK: - 盘中
+
+    func checkIntraday(force: Bool, notify: Bool = true, showProgress: Bool = true, auction: Bool = false) {
+        guard let bridge else { return }
+        if showProgress { busy = true }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.intraday(auction, mock: false, force: force, noDedup: false)
+            DispatchQueue.main.async {
+                if showProgress { self.busy = false }
+                do {
+                    let result: IntradayResult = try Bridge.decode(raw, as: IntradayResult.self)
+                    self.intraday = result
+                    if notify && result.needsNotice {
+                        self.postLocalAlert(result)
+                    }
+                    if showProgress && result.skipped {
+                        self.toast(result.reason)
+                    }
+                } catch {
+                    if showProgress { self.present(error) }
+                }
+            }
+        }
+    }
+
+    func startPolling() {
+        guard pollTimer == nil else { return }
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 90, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.busy, self.state != nil else { return }
+                self.checkIntraday(force: false, notify: true, showProgress: false)
+            }
+        }
+    }
+
+    func stopPolling() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+    }
+
+    // MARK: - 设置
+
+    func applySettings(_ patch: [String: Any]) {
+        guard let bridge else { return }
+        guard JSONSerialization.isValidJSONObject(patch),
+              let rawData = try? JSONSerialization.data(withJSONObject: patch),
+              let text = String(data: rawData, encoding: .utf8) else {
+            presentMessage("设置格式不正确")
+            return
+        }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.updateSettings(text)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    _ = try Bridge.decode(raw, as: Settings.self)
+                    self.toast("设置已保存")
+                    self.reload(showProgress: false)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func resetAll() {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.reset()
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    self.state = try Bridge.decode(raw, as: DeskState.self)
+                    self.toast("账本已清空")
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    // MARK: - 通知
+
+    func configureNotifications() {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            DispatchQueue.main.async {
+                self.notificationsEnabled = settings.authorizationStatus == .authorized ||
+                    settings.authorizationStatus == .provisional
+            }
+        }
+        scheduleReminder()
+    }
+
+    func requestNotificationPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { granted, error in
+            DispatchQueue.main.async {
+                self.notificationsEnabled = granted
+                if let error {
+                    self.present(error)
+                } else if granted {
+                    self.scheduleReminder()
+                    self.toast("通知已开启")
+                } else {
+                    self.presentMessage("通知权限被拒绝，可在系统设置中重新开启")
+                }
+            }
+        }
+    }
+
+    private func scheduleReminder() {
+        guard let settings = state?.settings else { return }
+        let center = UNUserNotificationCenter.current()
+        let identifier = "asdesk.daily.plan"
+        center.removePendingNotificationRequests(withIdentifiers: [identifier])
+        guard settings.reminderEnabled else { return }
+        let parts = settings.reminderTime.split(separator: ":").compactMap { Int($0) }
+        guard parts.count >= 2 else { return }
+        var components = DateComponents()
+        components.hour = parts[0]
+        components.minute = parts[1]
+        let content = UNMutableNotificationContent()
+        content.title = "A股操盘台"
+        content.body = "该生成下一交易日计划了。先看风险，再看买点。"
+        content.sound = .default
+        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
+        center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+    }
+
+    private func postLocalAlert(_ result: IntradayResult) {
+        guard notificationsEnabled else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "盘中风控"
+        content.body = (result.fresh ?? []).first?.message ?? result.text
+        content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "asdesk.intraday.\(UUID().uuidString)", content: content, trigger: trigger)
+        )
+    }
+
+    // MARK: - 提示
+
+    func present(_ error: Error) {
+        banner = AppAlert(title: "操作未完成", message: error.localizedDescription)
+    }
+
+    func presentMessage(_ message: String) {
+        banner = AppAlert(title: "提示", message: message)
+    }
+
+    func toast(_ message: String) {
+        toastWorkItem?.cancel()
+        toast = message
+        let item = DispatchWorkItem { [weak self] in
+            Task { @MainActor in self?.toast = nil }
+        }
+        toastWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: item)
+    }
+
+    private func planHeadline(_ plan: Plan) -> String {
+        let buys = plan.entries?.count ?? 0
+        let sells = plan.exits?.count ?? 0
+        return "\(buys) 买 / \(sells) 卖，风险系数 \(String(format: "%.2f", plan.riskScale))"
+    }
+}

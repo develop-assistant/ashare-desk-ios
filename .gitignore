@@ -1,0 +1,23 @@
+.DS_Store
+bin/
+*.log
+
+# Go
+core/deskcli
+core/coverage.out
+
+# Generated Go -> iOS framework (large; rebuild with make xcframework)
+ios/Frameworks/Mobile.xcframework/
+ios/Frameworks/.build/
+
+# Xcode
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+
+# Local app data if deskcli is run from the repository
+data/

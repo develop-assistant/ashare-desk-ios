@@ -1,0 +1,291 @@
+package engine
+
+import (
+	"fmt"
+	"math"
+	"sort"
+)
+
+// MarkEquity 用最新收盘价重估持仓市值。
+func MarkEquity(cash float64, positions []Position, frames map[string]*Frame) float64 {
+	total := cash
+	for i := range positions {
+		if f := frames[positions[i].Symbol]; f != nil && f.Len() > 0 {
+			positions[i].LastPrice = f.Last("close")
+		}
+		price := positions[i].LastPrice
+		if price <= 0 {
+			price = positions[i].EntryPrice
+		}
+		if price <= 0 {
+			price = positions[i].AvgCost
+		}
+		total += price * float64(positions[i].Qty)
+	}
+	return total
+}
+
+// LossStreak 最近连续亏损的平仓笔数。
+func LossStreak(trades []Trade) int {
+	streak := 0
+	ordered := orderedTrades(trades)
+	for i := len(ordered) - 1; i >= 0; i-- {
+		if ordered[i].Side != "SELL" || ordered[i].Pnl == nil {
+			continue
+		}
+		if *ordered[i].Pnl < 0 {
+			streak++
+		} else {
+			break
+		}
+	}
+	return streak
+}
+
+func staleFrame(f *Frame, asof string, maxDays int) bool {
+	if f == nil || f.Len() == 0 {
+		return true
+	}
+	cut, ok := ParseDate(asof)
+	if !ok {
+		cut = Now()
+	}
+	last := dateOnly(f.Dates[f.Len()-1])
+	return last.Before(dateOnly(cut).AddDate(0, 0, -maxDays))
+}
+
+// DecideArgs 是生成次日计划的全部输入。
+type DecideArgs struct {
+	Frames            map[string]*Frame
+	Index             *Frame
+	Positions         []Position
+	Account           Account
+	Settings          Settings
+	Watchlist         []Watch
+	Trades            []Trade
+	PendingBuy        map[string]bool
+	Quality           map[string]QualityFlag
+	Events            map[string][]EventRisk
+	External          ExternalRisk
+	Headlines         map[string][]string
+	IncludeEventNotes bool
+}
+
+// DecideResult 返回计划、更新后的账户和持仓。
+type DecideResult struct {
+	Plan      Plan
+	Account   Account
+	Positions []Position
+}
+
+// Decide 把行情、持仓和风险收成一份次日计划。这里不下单。
+func Decide(args DecideArgs) DecideResult {
+	positions := append([]Position(nil), args.Positions...)
+	account := args.Account
+	settings := args.Settings
+	trades := args.Trades
+	pendingBuy := nonNilSet(args.PendingBuy)
+	quality := args.Quality
+	if quality == nil {
+		quality = map[string]QualityFlag{}
+	}
+	events := args.Events
+	if events == nil {
+		events = map[string][]EventRisk{}
+	}
+	headlines := args.Headlines
+	if headlines == nil {
+		headlines = map[string][]string{}
+	}
+	external := args.External
+	if external.Note == "" {
+		external = NoExternal()
+	}
+	asof := AsOfDate(args.Frames, args.Index)
+	market := MarketFromIndex(args.Index)
+	equity := MarkEquity(account.Cash, positions, args.Frames)
+	peak := math.Max(account.PeakEquity, equity)
+	if peak <= 0 {
+		peak = equity
+	}
+	drawdown := 0.0
+	if peak > 0 {
+		drawdown = equity/peak - 1
+	}
+	account.LastEquity = equity
+	account.PeakEquity = peak
+
+	allow := market.AllowNew
+	scale := math.Min(1.0, market.Scale*external.Scale)
+	blocked := []string{}
+	notes := []string{external.Note}
+	if drawdown <= -settings.DDHalt {
+		allow = false
+		scale = 0
+		blocked = append(blocked, fmt.Sprintf("账户回撤 %.1f%%，达到 %.0f%%，停止新开仓", drawdown*100, settings.DDHalt*100))
+	} else if drawdown <= -settings.DDHalf {
+		scale *= 0.5
+		notes = append(notes, fmt.Sprintf("账户回撤 %.1f%%，新开仓风险预算再减半", drawdown*100))
+	}
+	if account.DayPnlPct <= -settings.DailyLossHalt {
+		allow = false
+		blocked = append(blocked, fmt.Sprintf("上一交易日权益下跌 %.1f%%，今天不开新仓", account.DayPnlPct*100))
+	}
+	if account.LossStreak >= settings.LossStreakHalt {
+		allow = false
+		blocked = append(blocked, fmt.Sprintf("连续 %d 笔亏损，先停手", account.LossStreak))
+	}
+	if !allow {
+		blocked = append(blocked, market.Reason)
+	} else if external.BlockProTrend && !market.PanicOnly {
+		notes = append(notes, "外盘偏弱时，突破、回踩和区间低吸都先停，只留情绪确认。")
+	}
+	if !allow {
+		market.Scale = 0
+	} else {
+		market.Scale = scale
+	}
+	market.AllowNew = allow
+
+	notes = append(notes, TightenStops(args.Frames, positions)...)
+	exits := PlanExits(args.Frames, positions, settings)
+	exitQty := map[string]int{}
+	for _, item := range exits {
+		exitQty[item.Symbol] = item.Qty
+	}
+	fullExit := map[string]bool{}
+	for _, pos := range positions {
+		if exitQty[pos.Symbol] >= pos.Qty && pos.Qty > 0 {
+			fullExit[pos.Symbol] = true
+		}
+	}
+
+	signals := []Signal{}
+	eventNotes := []string{}
+	if allow {
+		watchBySymbol := map[string]Watch{}
+		for _, item := range args.Watchlist {
+			watchBySymbol[item.Symbol] = item
+		}
+		symbols := make([]string, 0, len(args.Frames))
+		for symbol := range args.Frames {
+			symbols = append(symbols, symbol)
+		}
+		sort.Strings(symbols)
+		for _, symbol := range symbols {
+			frame := args.Frames[symbol]
+			meta, ok := watchBySymbol[symbol]
+			name := symbol
+			sector := "其他"
+			if ok {
+				name, sector = meta.Name, meta.Sector
+			}
+			if frame == nil || frame.Len() < settings.MinBars {
+				continue
+			}
+			if staleFrame(frame, asof, settings.StaleDays) {
+				blocked = append(blocked, fmt.Sprintf("%s(%s) 行情过期，跳过", name, symbol))
+				continue
+			}
+			flags, hasFlags := quality[symbol]
+			if hasFlags && !flags.CanOpen() {
+				detail := joinStr(flags.Notes, "；")
+				if detail == "" {
+					detail = "数据质量异常"
+				}
+				blocked = append(blocked, fmt.Sprintf("%s(%s) %s，跳过新开仓", name, symbol, detail))
+				continue
+			}
+			if hasFlags && flags.LimitUp {
+				blocked = append(blocked, fmt.Sprintf("%s(%s) 涨停附近，不追买", name, symbol))
+				continue
+			}
+			if hasFlags && flags.LimitDown {
+				blocked = append(blocked, fmt.Sprintf("%s(%s) 跌停附近，不接飞刀", name, symbol))
+				continue
+			}
+			eventItems := events[symbol]
+			hard := BlockEvents(eventItems)
+			if len(hard) > 0 {
+				when := ""
+				if hard[0].Date != "" {
+					when = "（" + hard[0].Date + "）"
+				}
+				blocked = append(blocked, fmt.Sprintf("%s(%s) 事件否决：%s%s", name, symbol, hard[0].Title, when))
+				continue
+			}
+			if len(eventItems) > 0 {
+				eventNotes = append(eventNotes, fmt.Sprintf("%s(%s) 事件提示：%s，自行确认影响", name, symbol, eventItems[0].Title))
+			}
+			sig := BestSignal(frame, symbol, name, sector, market)
+			if sig == nil {
+				continue
+			}
+			if market.Trend == "downtrend" && sig.Strategy == "trend" {
+				blocked = append(blocked, fmt.Sprintf("%s(%s) 指数空头，不做趋势突破", name, symbol))
+				continue
+			}
+			if market.PanicOnly && sig.Strategy != "panic" {
+				blocked = append(blocked, fmt.Sprintf("%s(%s) 指数只放开情绪修复", name, symbol))
+				continue
+			}
+			if external.BlockProTrend && (sig.Strategy == "trend" || sig.Strategy == "swing" || sig.Strategy == "range") {
+				blocked = append(blocked, fmt.Sprintf("%s(%s) 外盘走弱，放弃%s", name, symbol, sig.Stage))
+				continue
+			}
+			if veto := HeadlineVeto(headlines[symbol]); veto != "" {
+				blocked = append(blocked, fmt.Sprintf("%s(%s) 出现「%s」，这只票放弃", name, symbol, veto))
+				continue
+			}
+			signals = append(signals, *sig)
+		}
+	}
+	entries := []Order{}
+	if allow {
+		var more []string
+		entries, more = SelectEntries(signals, args.Frames, positions, account, market, settings,
+			trades, fullExit, pendingBuy)
+		blocked = append(blocked, more...)
+	}
+	if len(exits) == 0 && len(entries) == 0 {
+		notes = append(notes, "今天没有要执行的单子。空仓是允许的结果。")
+	}
+	notes = append(notes,
+		"买入只在下一交易日开盘执行。开盘价相对参考价偏离超过 1.5% 就放弃。",
+		"卖出不受 1.5% 限制。跌停卖不出就继续排队，止损不撤。",
+		"新开仓只用账上已有现金，不算明天卖出才能回来的钱。",
+		"下跌途中没有买点，也绝不补仓。情绪单只出现在连跌之后、还贴着低点的确认阳线。",
+		"情绪单的风险预算固定用最小档，持有超过 5 个交易日没到目标就卖。",
+	)
+	if args.IncludeEventNotes || len(eventNotes) > 0 {
+		if len(eventNotes) > 0 {
+			if len(eventNotes) > 5 {
+				eventNotes = eventNotes[:5]
+			}
+			notes = append(notes, eventNotes...)
+			notes = append(notes, "公告/解禁/减持只做否决和提示，不构成买卖建议。")
+		}
+	}
+	workingScale := 0.0
+	if allow {
+		workingScale = scale
+	}
+	riskBook := AssessPortfolio(positions, entries, args.Frames, args.Index, equity, settings, events)
+	advice := []StopAdvice{}
+	for _, pos := range positions {
+		if f := args.Frames[pos.Symbol]; f != nil && f.Len() > 0 {
+			if adv, err := SuggestStop(pos, f, settings, equity); err == nil {
+				advice = append(advice, adv)
+			}
+		}
+	}
+	plan := Plan{
+		AsOf: asof, GeneratedAt: Now().Format("2006-01-02 15:04"),
+		MarketText: market.Reason + " " + external.Note,
+		AllowNew:   allow, RiskScale: round2(workingScale), Equity: round2(equity),
+		Cash: round2(account.Cash), Drawdown: round4(drawdown), Exits: exits,
+		Entries: entries, Blocked: blocked, Notes: notes, Portfolio: riskBook,
+		HoldingsAdvice: advice,
+	}
+	return DecideResult{Plan: plan, Account: account, Positions: positions}
+}
