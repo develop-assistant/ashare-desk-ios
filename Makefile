@@ -1,13 +1,14 @@
 SHELL := /bin/bash
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 
-.PHONY: help host test cli xcframework ios-sim open clean smoke
+.PHONY: help host test cli xcframework ipa-unsigned ios-sim open clean smoke
 
 help:
 	@echo "make host        验证 Go 内核（gofmt / vet / test / build / CLI smoke）"
 	@echo "make test        go test ./..."
 	@echo "make cli         构建 bin/deskcli"
 	@echo "make xcframework 生成 ios/Frameworks/Mobile.xcframework（需要 Xcode + gomobile）"
+	@echo "make ipa-unsigned 编译无签名 IPA，给 Sideloadly 用（需要完整 Xcode）"
 	@echo "make ios-sim     编译 iOS 模拟器 App（需要 Xcode）"
 	@echo "make open        用 Xcode 打开工程"
 	@echo "make smoke       用临时目录跑一遍离线状态"
@@ -25,6 +26,11 @@ cli:
 
 xcframework:
 	@bash "$(ROOT)/scripts/build-xcframework.sh"
+
+ipa-unsigned:
+	@BUNDLE_ID="$${BUNDLE_ID:-com.example.asharedesk}" \
+	 CONFIGURATION="$${CONFIGURATION:-Release}" \
+	 bash "$(ROOT)/scripts/build-unsigned-ipa.sh"
 
 ios-sim: xcframework
 	cd "$(ROOT)/ios" && xcodebuild \
@@ -45,6 +51,8 @@ smoke:
 
 clean:
 	rm -rf "$(ROOT)/bin"
+	rm -rf "$(ROOT)/dist"
+	rm -rf "$(ROOT)/build/ios-unsigned"
 	rm -rf "$(ROOT)/ios/Frameworks/Mobile.xcframework"
 	rm -rf "$(ROOT)/ios/Frameworks/.build"
 	cd "$(ROOT)/core" && go clean ./...

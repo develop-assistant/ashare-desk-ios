@@ -10,6 +10,9 @@ core/coverage.out
 ios/Frameworks/Mobile.xcframework/
 ios/Frameworks/.build/
 
+# Unsigned IPA
+dist/
+
 # Xcode
 DerivedData/
 build/

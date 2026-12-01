@@ -48,10 +48,15 @@ ashare-desk-ios/
 │   └── ASDesk.xcodeproj 手写 Xcode 工程，含自动构建 Go 框架的 Build Phase
 ├── scripts/
 │   ├── build-core.sh
-│   └── build-xcframework.sh
+│   ├── build-xcframework.sh
+│   ├── build-unsigned-ipa.sh
+│   └── package-unsigned-ipa.sh
+├── .github/workflows/
+│   └── ios-unsigned.yml  GitHub Actions 云端打包无签名 IPA
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   ├── IOS_BUILD.md
+│   ├── CLOUD_BUILD.md
 │   └── TRADING_RULES.md
 └── Makefile
 ```
@@ -95,6 +100,20 @@ make cli
 ## 构建 iOS App
 
 完整步骤、免费 Apple ID 侧载、7 天重签、常见报错见 **[docs/IOS_BUILD.md](docs/IOS_BUILD.md)**。
+
+### 没有 Xcode：GitHub Actions + Sideloadly
+
+不安装 Xcode 也能打包：GitHub Actions 的 macOS runner 负责编译，产出**无签名 IPA**；下载到 Mac 后用 Sideloadly 和免费 Apple ID 签名安装。
+
+完整步骤、Bundle ID 设置、7 天续签和排错见 **[docs/CLOUD_BUILD.md](docs/CLOUD_BUILD.md)**。
+
+```text
+GitHub Actions → ASDesk-unsigned.ipa → Sideloadly → iPhone
+```
+
+这条路线不需要付费开发者账号，但免费签名仍然 **7 天过期**。
+
+### 本机 Xcode 构建
 
 最短路径：
 
@@ -154,4 +173,5 @@ make open
 
 - [架构与数据流](docs/ARCHITECTURE.md)
 - [iOS 构建与免费账号侧载](docs/IOS_BUILD.md)
+- [云端无签名 IPA + Sideloadly 安装](docs/CLOUD_BUILD.md)
 - [交易规则与参数](docs/TRADING_RULES.md)

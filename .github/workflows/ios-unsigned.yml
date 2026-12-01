@@ -1,0 +1,96 @@
+name: iOS Unsigned IPA
+
+# 只负责在云端 macOS 上编译出无签名 IPA。
+# 免费 Apple ID 签名和安装不在这里做：把 artifact 下载到 Mac 后用 Sideloadly 完成。
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: "Bundle Identifier（免费签名前改成全局唯一值）"
+        required: true
+        default: "com.example.asharedesk"
+        type: string
+      configuration:
+        description: "构建配置"
+        required: true
+        default: "Release"
+        type: choice
+        options:
+          - Release
+          - Debug
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-unsigned-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      BUNDLE_ID: ${{ github.event.inputs.bundle_id || 'com.example.asharedesk' }}
+      CONFIGURATION: ${{ github.event.inputs.configuration || 'Release' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: core/go.mod
+          cache: true
+          cache-dependency-path: core/go.sum
+
+      - name: Test Go core
+        run: make host
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      - name: Show toolchain
+        run: |
+          go version
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          echo "Bundle ID: ${BUNDLE_ID}"
+          if [[ "${BUNDLE_ID}" == "com.example.asharedesk" ]]; then
+            echo "::warning::Bundle ID 仍是默认值，免费签名前请改成全局唯一值。"
+          fi
+
+      - name: Install gomobile
+        run: |
+          MOBILE_VERSION="$(cd core && go list -m -f '{{.Version}}' golang.org/x/mobile)"
+          echo "golang.org/x/mobile ${MOBILE_VERSION}"
+          go install "golang.org/x/mobile/cmd/gomobile@${MOBILE_VERSION}"
+          GOBIN="$(go env GOPATH)/bin"
+          echo "${GOBIN}" >> "${GITHUB_PATH}"
+          "${GOBIN}/gomobile" init
+          # gomobile init 会安装 gobind@latest；再装回与 go.mod 一致的版本。
+          go install "golang.org/x/mobile/cmd/gobind@${MOBILE_VERSION}"
+
+      - name: Build unsigned IPA
+        run: bash scripts/build-unsigned-ipa.sh
+
+      - name: Verify IPA
+        run: |
+          test -f dist/ASDesk-unsigned.ipa
+          shasum -a 256 dist/ASDesk-unsigned.ipa | tee dist/ASDesk-unsigned.ipa.sha256
+          unzip -l dist/ASDesk-unsigned.ipa | sed -n '1,25p'
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ASDesk-unsigned-${{ github.run_number }}
+          path: |
+            dist/ASDesk-unsigned.ipa
+            dist/ASDesk-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 30

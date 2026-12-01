@@ -11,9 +11,11 @@
 - 每次续期不会删除 Documents 里的账本（除非你卸载 App）。
 - 免费账号不能使用 Push Notifications entitlement；本项目只用 **本地通知**，不受影响。
 
-构建 iOS 必须使用 **完整 Xcode**。只有 Command Line Tools 不够；`gomobile bind` 需要 iOS SDK 和 Xcode 工具链。
+在本机构建 iOS 必须使用 **完整 Xcode**。只有 Command Line Tools 不够；`gomobile bind` 需要 iOS SDK 和 Xcode 工具链。如果不打算在本机安装 Xcode，可以直接走 [CLOUD_BUILD.md](CLOUD_BUILD.md) 的 GitHub Actions 方案。
 
 > 当前仓库的开发机是 macOS 12.7.6 + Command Line Tools，没有 Xcode，因此 `Mobile.xcframework` 和 `.app` 未在本机编译。Go 内核已经通过 host 构建和测试；请在装有 Xcode 的 Mac 上完成下面步骤。
+
+> **不想在本机安装 Xcode？** 用 GitHub Actions 在云端编译出无签名 IPA，再用 Sideloadly 免费签名安装。见 **[CLOUD_BUILD.md](CLOUD_BUILD.md)**。
 
 ---
 
