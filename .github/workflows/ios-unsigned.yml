@@ -82,6 +82,10 @@ jobs:
       - name: Verify IPA
         run: |
           test -f dist/ASDesk-unsigned.ipa
+          # Sideloadly 只认 Payload/<Name>.app/Info.plist
+          ENTRIES="$(unzip -Z1 dist/ASDesk-unsigned.ipa)"
+          grep -Fxq 'Payload/ASDesk.app/Info.plist' <<< "$ENTRIES"
+          grep -Fxq 'Payload/ASDesk.app/ASDesk' <<< "$ENTRIES"
           shasum -a 256 dist/ASDesk-unsigned.ipa | tee dist/ASDesk-unsigned.ipa.sha256
           unzip -l dist/ASDesk-unsigned.ipa | sed -n '1,25p'
 

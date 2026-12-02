@@ -318,6 +318,32 @@ xcode-select -p
 xcrun --sdk iphoneos --show-sdk-path
 ```
 
+### Sideloadly 报 `no_app_root: Payload/`
+
+IPA 里的 App 目录必须带 `.app` 后缀：
+
+```text
+Payload/ASDesk.app/Info.plist
+Payload/ASDesk.app/ASDesk
+```
+
+不能是：
+
+```text
+Payload/ASDesk/Info.plist
+```
+
+检查：
+
+```bash
+unzip -Z1 ASDesk-unsigned.ipa | head
+```
+
+旧版 `scripts/package-unsigned-ipa.sh` 在打包时去掉了 `.app` 后缀，已修复。处理办法：
+
+1. 重新运行 GitHub Actions，下载新 artifact；或
+2. 本地把 `Payload/ASDesk` 重命名为 `Payload/ASDesk.app` 后重新压缩成 IPA。
+
 ### Sideloadly 报签名失败
 
 - Bundle ID 换成更独特的；
