@@ -45,7 +45,7 @@ ashare-desk-ios/
 ├── ios/
 │   ├── ASDesk/          SwiftUI App
 │   ├── Frameworks/      Mobile.xcframework 生成到这里（不提交）
-│   └── ASDesk.xcodeproj 手写 Xcode 工程，含自动构建 Go 框架的 Build Phase
+│   └── ASDesk.xcodeproj 手写 Xcode 工程（先 make xcframework 生成 Mobile.xcframework）
 ├── scripts/
 │   ├── build-core.sh
 │   ├── build-xcframework.sh

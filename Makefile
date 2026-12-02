@@ -10,7 +10,7 @@ help:
 	@echo "make xcframework 生成 ios/Frameworks/Mobile.xcframework（需要 Xcode + gomobile）"
 	@echo "make ipa-unsigned 编译无签名 IPA，给 Sideloadly 用（需要完整 Xcode）"
 	@echo "make ios-sim     编译 iOS 模拟器 App（需要 Xcode）"
-	@echo "make open        用 Xcode 打开工程"
+	@echo "make open        用 Xcode 打开工程（缺 Mobile.xcframework 时先生成）"
 	@echo "make smoke       用临时目录跑一遍离线状态"
 	@echo "make clean       清理构建产物"
 
@@ -43,7 +43,11 @@ ios-sim: xcframework
 		build
 
 open:
-	open "$(ROOT)/ios/ASDesk.xcodeproj"
+	@if [[ ! -d "$(ROOT)/ios/Frameworks/Mobile.xcframework" ]]; then \
+		echo "Mobile.xcframework 不存在，先执行 scripts/build-xcframework.sh"; \
+		bash "$(ROOT)/scripts/build-xcframework.sh"; \
+	fi
+	@open "$(ROOT)/ios/ASDesk.xcodeproj"
 
 smoke:
 	@TMPD="$$(mktemp -d)"; trap 'rm -rf "$$TMPD"' EXIT; \

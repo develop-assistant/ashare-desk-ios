@@ -114,7 +114,6 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = A00000000000000000000011 /* Build configuration list for PBXNativeTarget "ASDesk" */;
 			buildPhases = (
-				A0000000000000000000000C /* Build Go XCFramework */,
 				A0000000000000000000000D /* Sources */,
 				A0000000000000000000000E /* Frameworks */,
 				A0000000000000000000000F /* Resources */,
@@ -172,29 +171,6 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
-
-/* Begin PBXShellScriptBuildPhase section */
-		A0000000000000000000000C /* Build Go XCFramework */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Build Go XCFramework";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(SRCROOT)/Frameworks/Mobile.xcframework",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${SRCROOT}/../scripts/build-xcframework.sh\"\n";
-		};
-/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		A0000000000000000000000D /* Sources */ = {

@@ -271,7 +271,7 @@ ASDESK_SKIP_GO=1 BUNDLE_ID=com.yourname.asharedesk make ipa-unsigned
 
 ### `No such module 'Mobile'`
 
-Go XCFramework 没有生成成功。看 workflow 里 `Build Go XCFramework` / `gomobile bind` 的日志。
+Go XCFramework 没有生成成功。看 workflow 里 `scripts/build-xcframework.sh` / `gomobile bind` 的日志。
 
 本地验证：
 

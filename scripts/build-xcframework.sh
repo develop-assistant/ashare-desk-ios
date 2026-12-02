@@ -16,7 +16,7 @@ if [[ "${ASDESK_SKIP_GO:-0}" == "1" ]]; then
   exit 1
 fi
 
-# Xcode 的 Build Phase 使用非登录 shell，PATH 往往不包含 Homebrew 和 Go 的 bin。
+# make / 非登录 shell 的 PATH 往往不包含 Homebrew 和 Go 的 bin。
 for candidate in /opt/homebrew/bin /usr/local/bin /usr/local/go/bin; do
   if [[ -d "$candidate" ]]; then
     export PATH="$candidate:$PATH"

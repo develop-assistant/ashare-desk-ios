@@ -46,9 +46,7 @@ echo "    Bundle ID: $BUNDLE_ID"
 echo "    Configuration: $CONFIGURATION"
 rm -rf "$APP"
 mkdir -p "$DIST"
-# 工程里的 Build Go XCFramework 阶段会再次尝试生成框架；
-# 这里已经生成过，ASDESK_SKIP_GO=1 让它直接复用现有产物。
-ASDESK_SKIP_GO=1 xcodebuild \
+xcodebuild \
   -project "$ROOT/ios/ASDesk.xcodeproj" \
   -scheme ASDesk \
   -configuration "$CONFIGURATION" \

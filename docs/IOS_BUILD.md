@@ -73,7 +73,7 @@ gomobile init
 gomobile version
 ```
 
-把 `export PATH=...` 和 `export GOPROXY=...` 加进 `~/.zshrc`，否则 Xcode 的 Build Phase 可能找不到 `gomobile` 或无法解析模块。构建脚本已自动尝试 `$(go env GOPATH)/bin`、`/opt/homebrew/bin`、`/usr/local/bin`，但仍建议 shell 里能直接运行。
+把 `export PATH=...` 和 `export GOPROXY=...` 加进 `~/.zshrc`，否则 `make xcframework` 可能找不到 `gomobile` 或无法解析模块。构建脚本已自动尝试 `$(go env GOPATH)/bin`、`/opt/homebrew/bin`、`/usr/local/bin`，但仍建议 shell 里能直接运行。
 
 `core/go.mod` 已经包含：
 
@@ -143,16 +143,25 @@ make open
 - 15 个 Swift 文件；
 - `Assets.xcassets` 和 App 图标；
 - `Frameworks/Mobile.xcframework` 引用；
-- 名为 **Build Go XCFramework** 的 Run Script Build Phase，会在编译前自动执行 `scripts/build-xcframework.sh`；
 - Link Binary With Libraries 阶段（静态框架只链接，不 Embed）。
 
-Build Phase 已关闭 Xcode 的 script sandbox（`ENABLE_USER_SCRIPT_SANDBOXING = NO`），否则脚本无法写 `Frameworks/`。
+`Mobile.xcframework` 是**预构建产物**，不在 Xcode target 里自动生成。原因是：脚本阶段如果声明产出 `Mobile.xcframework`，会与 Xcode 的 `ProcessXCFramework` 形成依赖环，导致：
 
-如果不想每次构建都重新绑定 Go，可以：
+```text
+error: Cycle inside ASDesk; building could produce unreliable results.
+```
 
-1. 先运行一次 `make xcframework`；
-2. 在 Xcode 的 Build Phases 里临时禁用 `Build Go XCFramework`；
-3. Go 代码改动后重新启用并构建。
+所以工作流是：
+
+```bash
+# Go 代码改动后，重新生成框架
+make xcframework
+
+# 再打开工程构建
+make open
+```
+
+`make open` 在框架不存在时会先自动生成；但 Go 代码改动后仍建议手动跑一次 `make xcframework`，避免用到旧框架。
 
 ---
 
@@ -253,9 +262,9 @@ ls ios/Frameworks/Mobile.xcframework
 
 改动 framework 后最好关闭并重新打开 Xcode 工程，避免模块缓存。
 
-### Build Phase 报 `gomobile: command not found`
+### `make xcframework` 报 `gomobile: command not found`
 
-Xcode 的 Build Phase 使用非登录 shell，PATH 和终端不同。
+`make xcframework` 需要在终端里找到 `gomobile`。
 
 处理：
 
