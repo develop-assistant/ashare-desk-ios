@@ -51,7 +51,7 @@ struct BookView: View {
                                 titleVisibility: .visible) {
                 if let order = pendingToCancel {
                     Button("撤销 #\(order.id) \(order.name) \(order.qty)股", role: .destructive) {
-                        model.cancelPending("#\(order.id)")
+                        model.cancelPending(query: "#\(order.id)")
                         pendingToCancel = nil
                     }
                 }

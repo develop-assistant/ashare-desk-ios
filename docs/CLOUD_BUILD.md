@@ -279,6 +279,30 @@ Go XCFramework 没有生成成功。看 workflow 里 `scripts/build-xcframework.
 ls ios/Frameworks/Mobile.xcframework
 ```
 
+### `cannot find 'ASMobile' / 'ASNewMobile' in scope`
+
+gomobile 的 Swift 类名不是手写的，而是：
+
+```text
+-prefix + Go 包名 + Go 类型名
+```
+
+当前是 `-prefix AS`、包名 `mobile`、类型名 `Mobile`，所以实际符号是：
+
+```text
+ASMobileMobile
+ASMobileNewMobile
+```
+
+构造函数不是 throwing initializer，需要传 `NSError` 出参：
+
+```swift
+var error: NSError?
+let bridge = ASMobileNewMobile(dataDir, &error)
+```
+
+改 Go 包名、类型名或 `-prefix` 后，Swift 里的名字要同步修改。
+
 ### `xcodebuild: error: requires Xcode`
 
 runner 上没有选中完整 Xcode。workflow 已经执行：

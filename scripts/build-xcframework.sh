@@ -58,7 +58,8 @@ cd "$ROOT/core"
 echo "==> 检查 Go 模块（当前 gomobile 需要 golang.org/x/mobile）"
 go mod download
 
-# -prefix AS 让 Swift 使用 ASMobile / ASNewMobile，避免与系统 Mobile 名称冲突。
+# -prefix AS 让 Swift 使用 ASMobileMobile / ASMobileNewMobile，
+# 避免与系统 Mobile 名称冲突。Swift 类名 = 前缀 + 包名 + 类型名。
 gomobile bind \
   -target=ios,iossimulator \
   -prefix AS \

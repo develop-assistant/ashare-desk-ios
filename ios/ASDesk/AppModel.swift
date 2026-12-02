@@ -11,7 +11,9 @@ struct AppAlert: Identifiable {
 
 @MainActor
 final class AppModel: ObservableObject {
-    @Published private(set) var bridge: ASMobile?
+    // gomobile 生成的名字由「-prefix + Go 包名 + Go 类型名」组成：
+    // prefix=AS、包名=mobile、类型名=Mobile，所以是 ASMobileMobile。
+    @Published private(set) var bridge: ASMobileMobile?
     @Published var state: DeskState?
     @Published var quotes: [String: Quote] = [:]
     @Published var busy = false
@@ -30,12 +32,14 @@ final class AppModel: ObservableObject {
     private var toastWorkItem: DispatchWorkItem?
 
     init() {
-        do {
-            bridge = try ASNewMobile(Bridge.appDataDirectory())
+        var error: NSError?
+        if let bridge = ASMobileNewMobile(Bridge.appDataDirectory(), &error) {
+            self.bridge = bridge
             reload(showProgress: false)
-        } catch {
-            startupError = error.localizedDescription
-            banner = AppAlert(title: "内核启动失败", message: error.localizedDescription)
+        } else {
+            let message = error?.localizedDescription ?? "无法打开数据目录"
+            startupError = message
+            banner = AppAlert(title: "内核启动失败", message: message)
         }
     }
 

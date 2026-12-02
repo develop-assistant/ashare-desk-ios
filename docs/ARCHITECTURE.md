@@ -239,7 +239,7 @@ iOS 无法后台常驻，所以：
 
 `core/mobile/mobile.go`：
 
-- `ASNewMobile(dataDir)` 打开账本。
+- `ASMobileNewMobile(dataDir, &error)` 打开账本（gomobile 生成名 = 前缀 `AS` + 包名 `mobile` + 类型名 `Mobile`）。
 - 方法只使用 gomobile 支持的类型：`string/bool/int/float64`。
 - 返回统一 JSON：
 

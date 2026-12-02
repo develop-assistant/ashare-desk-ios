@@ -119,13 +119,23 @@ ios/Frameworks/Mobile.xcframework/
 
 `gomobile bind` 生成的是**静态** framework（内部是 `.a`，不是动态库）。因此 Xcode 里只需要 **Link**，**不要 Embed**。本仓库的工程已经按这个方式配置：`Frameworks` 构建阶段链接 `Mobile.xcframework`，没有 `Embed Frameworks` 阶段，也没有 `CodeSignOnCopy`。
 
-`-prefix AS` 让 Swift 看到：
+`-prefix AS` 让 Swift 看到的名字由「前缀 + Go 包名 + Go 类型名」组成：
 
-- `ASMobile` 类型
-- `ASNewMobile(...)` 构造函数
-- `ASVersion` 常量（如果生成）
+- `ASMobileMobile` 类型（`AS` + `mobile` + `Mobile`）
+- `ASMobileNewMobile(...)` 构造函数
 
-Swift 文件里使用 `import Mobile`。
+构造函数不是 Swift 的 throwing initializer，而是带 `NSError` 出参的 C 函数：
+
+```swift
+var error: NSError?
+if let bridge = ASMobileNewMobile(dataDir, &error) {
+    // 可用
+} else {
+    // error?.localizedDescription
+}
+```
+
+Swift 文件里使用 `import Mobile`。Go 侧改名或换 `-prefix` 后，Swift 类名会一起变化。
 
 > `Mobile.xcframework` 体积较大，已加入 `.gitignore`，不提交。
 
