@@ -4,6 +4,7 @@ struct BookView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showRecord = false
     @State private var stopPosition: Position?
+    @State private var targetPosition: Position?
     @State private var pendingToCancel: PendingOrder?
 
     private var positions: [Position] { model.state?.positions ?? [] }
@@ -43,6 +44,10 @@ struct BookView: View {
             }
             .sheet(item: $stopPosition) { position in
                 StopEditSheet(position: position)
+                    .environmentObject(model)
+            }
+            .sheet(item: $targetPosition) { position in
+                TargetAdviceSheet(position: position)
                     .environmentObject(model)
             }
             .confirmationDialog("撤销本地挂单？",
@@ -87,6 +92,7 @@ struct BookView: View {
                 ForEach(positions) { position in
                     PositionCard(position: position,
                                  advice: { model.advice(query: position.symbol) },
+                                 targetAdvice: { targetPosition = position },
                                  editStop: { stopPosition = position })
                     if position.id != positions.last?.id { Divider() }
                 }
@@ -131,6 +137,7 @@ struct BookView: View {
 private struct PositionCard: View {
     let position: Position
     let advice: () -> Void
+    let targetAdvice: () -> Void
     let editStop: () -> Void
 
     var body: some View {
@@ -162,6 +169,9 @@ private struct PositionCard: View {
             HStack {
                 Button("止损建议", action: advice)
                     .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("止盈建议", action: targetAdvice)
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                 Button("上移止损", action: editStop)
                     .buttonStyle(.bordered)
@@ -362,6 +372,146 @@ struct StopEditSheet: View {
                     }
                 }
             }
+        }
+    }
+}
+
+struct TargetAdviceSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let position: Position
+
+    @State private var payload: TargetAdvicePayload?
+    @State private var errorText: String?
+    @State private var loading = true
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    if loading {
+                        ProgressView("计算止盈建议…")
+                            .padding(.top, 48)
+                    } else if let errorText {
+                        EmptyHint(icon: "exclamationmark.triangle",
+                                  title: "无法生成建议",
+                                  message: errorText)
+                    } else if let payload {
+                        content(payload.advice)
+                    }
+                }
+                .padding(16)
+            }
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle("止盈建议")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .task { load() }
+        }
+    }
+
+    private func load() {
+        loading = true
+        errorText = nil
+        model.loadTargetAdvice(query: position.symbol) { result in
+            loading = false
+            switch result {
+            case .success(let value):
+                payload = value
+            case .failure(let error):
+                errorText = error.localizedDescription
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ advice: TargetAdvice) -> some View {
+        SectionCard(title: "\(advice.name) \(advice.symbol)", subtitle: advice.asof) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(Fmt.price(advice.primary))
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.accent)
+                Text("区间 \(Fmt.price(advice.low))–\(Fmt.price(advice.high))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(Fmt.signedPct(advice.upsidePct))
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(Theme.up)
+            }
+            HStack(spacing: 8) {
+                MetricTile(label: "现价", value: Fmt.price(advice.price))
+                MetricTile(label: "成本", value: Fmt.price(advice.entry))
+                MetricTile(label: "止损", value: Fmt.price(advice.stop))
+                MetricTile(label: "盈亏比", value: String(format: "%.2fR", advice.rMultiple))
+            }
+        }
+
+        SectionCard(title: "止盈阶梯", subtitle: "\(advice.tranches?.count ?? 0) 档") {
+            if let tranches = advice.tranches, !tranches.isEmpty {
+                ForEach(tranches) { tranche in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Pill(text: tranche.label, color: trancheColor(tranche.label))
+                            Text(Fmt.price(tranche.price))
+                                .font(.headline.monospacedDigit())
+                            Text("\(Int((tranche.pct * 100).rounded()))% · \(tranche.qty)股")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(String(format: "%+.2fR", tranche.rMultiple))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(Fmt.pnlColor(tranche.rMultiple))
+                        }
+                        Text(tranche.basis)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        if tranche.low < tranche.high {
+                            Text("区间 \(Fmt.price(tranche.low))–\(Fmt.price(tranche.high))")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    if tranche.id != tranches.last?.id { Divider() }
+                }
+            } else {
+                Text("暂时没有可执行的分档。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+
+        if !advice.reason.isEmpty {
+            SectionCard(title: "依据") {
+                Text(advice.reason)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+
+        if !advice.warning.isEmpty {
+            SectionCard(title: "风险提示") {
+                Text(advice.warning)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.gold)
+            }
+        }
+
+        Text("只读建议，不自动改账本，也不构成投资建议。")
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func trancheColor(_ label: String) -> Color {
+        switch label {
+        case "T1": return Theme.gold
+        case "T2": return Theme.accent
+        default: return Theme.down
         }
     }
 }

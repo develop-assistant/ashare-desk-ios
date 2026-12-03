@@ -279,6 +279,16 @@ func (d *Desk) StopAdvice(query string) (StopAdvice, string, error) {
 	return adv, FormatAdvice(adv), nil
 }
 
+// TargetAdvice 返回一只持仓的科学止盈建议。只读，不自动改账本。
+func (d *Desk) TargetAdvice(query string) (TargetAdvice, string, error) {
+	s := d.Settings()
+	adv, err := TargetAdviceFor(d.store, s, query)
+	if err != nil {
+		return TargetAdvice{}, "", err
+	}
+	return adv, FormatTargetAdvice(adv), nil
+}
+
 // Card 生成信号卡。
 func (d *Desk) Card(query string, includeEvents bool) (SignalCard, error) {
 	d.mu.Lock()

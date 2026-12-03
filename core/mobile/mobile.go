@@ -166,6 +166,17 @@ func (m *Mobile) StopAdvice(query string) string {
 	return okJSON(map[string]any{"advice": advice, "text": text})
 }
 
+// TargetAdvice 计算一只持仓的科学止盈建议。只读，不自动改账本。
+func (m *Mobile) TargetAdvice(query string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	advice, text, err := m.desk.TargetAdvice(query)
+	if err != nil {
+		return errJSON(err)
+	}
+	return okJSON(map[string]any{"advice": advice, "text": text})
+}
+
 // Card 生成单票信号卡。
 func (m *Mobile) Card(query string, includeEvents bool) string {
 	m.mu.Lock()

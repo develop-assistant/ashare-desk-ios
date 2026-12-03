@@ -220,6 +220,40 @@ struct StopAdvice: Codable {
     var reason: String
 }
 
+struct TargetTranche: Codable, Identifiable {
+    var label: String
+    var price: Double
+    var low: Double
+    var high: Double
+    var qty: Int
+    var pct: Double
+    var basis: String
+    var profit: Double
+    var rMultiple: Double
+    var id: String { label }
+}
+
+struct TargetAdvice: Codable {
+    var symbol: String
+    var name: String
+    var asof: String
+    var price: Double
+    var atr: Double
+    var entry: Double
+    var stop: Double
+    var risk: Double
+    var currentTarget: Double
+    var primary: Double
+    var low: Double
+    var high: Double
+    var upsidePct: Double
+    var rMultiple: Double
+    var resistance: Double
+    var tranches: [TargetTranche]?
+    var reason: String
+    var warning: String
+}
+
 struct Plan: Codable {
     var asof: String
     var generatedAt: String
@@ -493,6 +527,11 @@ struct BookPayload: Codable {
 
 struct StopAdvicePayload: Codable {
     var advice: StopAdvice
+    var text: String
+}
+
+struct TargetAdvicePayload: Codable {
+    var advice: TargetAdvice
     var text: String
 }
 

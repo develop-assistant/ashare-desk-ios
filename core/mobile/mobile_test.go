@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,5 +166,58 @@ func TestUpdateSettingsAndCashBridge(t *testing.T) {
 	}
 	if acc := check.Account(200000); acc.Cash != 5000 {
 		t.Errorf("持久化 cash=%v want 5000", acc.Cash)
+	}
+}
+
+func TestTargetAdviceBridge(t *testing.T) {
+	dir := t.TempDir()
+	s := engine.DefaultSettings()
+	s.DataDir = dir
+	if err := engine.SaveSettings(s); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	frame := seedRecentCache(t, dir, "002236")
+
+	store, err := engine.OpenStore(dir)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	if err := store.UpsertPosition(engine.Position{
+		Symbol: "002236", Name: "大华股份", Sector: "AI视觉", Qty: 500,
+		AvgCost: 10, EntryPrice: 10, Stop: 9.5, Target: 12,
+		Strategy: "manual", OpenedOn: engine.DateText(frame.Dates[100]),
+		CostTotal: 5000, LastPrice: frame.Last("close"),
+	}); err != nil {
+		t.Fatalf("UpsertPosition: %v", err)
+	}
+
+	m, err := NewMobile(dir)
+	if err != nil {
+		t.Fatalf("NewMobile: %v", err)
+	}
+	env := decodeEnvelope(t, m.TargetAdvice("002236"))
+	if !env.OK {
+		t.Fatalf("TargetAdvice 失败: %s", env.Message)
+	}
+	var payload struct {
+		Advice engine.TargetAdvice `json:"advice"`
+		Text   string              `json:"text"`
+	}
+	if err := json.Unmarshal(env.Data, &payload); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	if payload.Advice.Primary <= payload.Advice.Price {
+		t.Errorf("主目标 %.2f 应高于现价 %.2f", payload.Advice.Primary, payload.Advice.Price)
+	}
+	if len(payload.Advice.Tranches) != 3 {
+		t.Errorf("期望 3 档止盈，得到 %d", len(payload.Advice.Tranches))
+	}
+	if !strings.Contains(payload.Text, "【止盈建议】") {
+		t.Errorf("建议文本缺少标题: %s", payload.Text)
+	}
+
+	bad := decodeEnvelope(t, m.TargetAdvice("999999"))
+	if bad.OK {
+		t.Fatal("不存在的持仓应返回错误")
 	}
 }

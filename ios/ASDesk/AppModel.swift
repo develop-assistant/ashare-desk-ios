@@ -156,6 +156,21 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // 止盈建议走独立 sheet，避免长文本塞进系统弹窗。
+    func loadTargetAdvice(query: String,
+                          completion: @escaping (Result<TargetAdvicePayload, Error>) -> Void) {
+        guard let bridge else {
+            completion(.failure(BridgeError.message("内核还没有准备好")))
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.targetAdvice(query)
+            DispatchQueue.main.async {
+                completion(Result { try Bridge.decode(raw, as: TargetAdvicePayload.self) })
+            }
+        }
+    }
+
     func cancelPending(query: String) {
         guard let bridge else { return }
         busy = true
