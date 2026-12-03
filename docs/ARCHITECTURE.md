@@ -80,8 +80,8 @@
 用户点“生成计划”
   │
   ├─ LoadMarket
-  │   ├─ 沪深300：腾讯 sh000300 日线，最多 641 根/页，按日期向前翻页；失败回退新浪
-  │   ├─ 自选池：并发读取缓存；不新鲜或强制刷新则拉腾讯，失败回退新浪
+  │   ├─ 沪深300：东方财富日线优先，新浪、腾讯依次回退
+  │   ├─ 自选池：并发读取缓存；不新鲜或强制刷新则按 东财 qfq → 新浪 qfq → 腾讯 qfq 拉取
   │   ├─ 收盘前丢弃当天未完成日线
   │   └─ 保存 cache/<symbol>.json
   │
@@ -112,21 +112,32 @@
 
 ### 日线
 
-腾讯：
+主源为东方财富**前复权**日线，失败依次回退新浪前复权、腾讯前复权。三者的最新收盘价一致，历史复权价只有很小的基准差。
+
+东方财富（主源）：
+
+```
+https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=1.600938&klt=101&fqt=1&beg=0&end=20500101&lmt=10000
+```
+
+`secid` 上海为 `1.`、深圳/北证为 `0.`；`fqt=1` 表示前复权。返回 `data.klines`，每行 `日期,开,收,高,低,成交量(股),成交额(元),...`。
+
+新浪（回退，原始价 ÷ 前复权因子）：
+
+```
+https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=sh600938&scale=240&ma=no&datalen=1023
+https://finance.sina.com.cn/realstock/company/sh600938/qfq.js
+```
+
+`getKLineData` 返回的是**不复权**原始价，必须用 `qfq.js` 里的因子（`data[].f`）按“不晚于交易日”的最近一次因子相除，才得到前复权价。成交量单位是股。指数不做复权。
+
+腾讯（最后回退）：
 
 ```
 https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh600938,day,,2026-12-01,641,qfq
 ```
 
 行格式：`[date, open, close, high, low, volume(手)]`，成交量 ×100 换算成股。单次最多返回约 641 根，Go 会用最早日期继续向前翻页，最多 8 页。
-
-新浪回退：
-
-```
-https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=sh600938&scale=240&ma=no&datalen=1023
-```
-
-新浪成交量单位是股。
 
 ### 实时快照
 
@@ -156,9 +167,9 @@ https://hq.sinajs.cn/list=sh600938,sz002236
 ### 失败策略
 
 1. 日线请求失败：使用本地旧缓存，质量检查标记过期。
-2. 腾讯失败：新浪回退。
+2. 新浪因子请求失败：该源视为失败，继续回退腾讯；不会用未复权价喂指标。
 3. 快照全失败：盘中检查直接提示“本轮不告警”，不拿日线假装实时。
-4. 沪深300腾讯失败：先用新浪 `sh000300` 回退；两边都失败才拒绝生成计划（“今天不做计划”）。
+4. 沪深300：东财失败用新浪 `sh000300`，再失败用腾讯；都失败才拒绝生成计划（“今天不做计划”）。
 5. 指数缓存缺失：交易日历退回工作日减固定假日。
 
 ---

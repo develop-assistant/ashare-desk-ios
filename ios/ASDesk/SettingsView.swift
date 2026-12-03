@@ -275,7 +275,7 @@ struct DataNotesView: View {
                 note("cache/*.json", "每只股票的日线缓存，断网时用来标注过期并兜底。")
             }
             Section("设计选择") {
-                Text("内核不依赖 Python、数据库或云服务器。日线来自腾讯，失败时回退新浪；公告和解禁来自东方财富。只有可选的 DeepSeek 解释会调用外部模型。")
+                Text("内核不依赖 Python、数据库或云服务器。日线优先东方财富前复权，失败回退新浪前复权、再回退腾讯；公告和解禁来自东方财富。只有可选的 DeepSeek 解释会调用外部模型。")
                     .font(.footnote)
                 Text("行情接口可能变更。若扫描持续失败，先用电脑运行 deskcli scan --refresh 检查网络和接口。")
                     .font(.footnote)

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -115,16 +116,7 @@ func LoadHistory(settings Settings, symbol string, bars int, refresh bool) (*Fra
 			return f.Tail(bars), nil
 		}
 	}
-	f, err := fetchTencentKline(symbol, bars)
-	if err != nil || f == nil || f.Len() < 40 {
-		alt, altErr := fetchSinaKline(symbol, min(max(bars, 120), 1023))
-		if altErr == nil && alt != nil && alt.Len() >= 40 {
-			f = alt
-			err = nil
-		} else if err == nil {
-			err = fmt.Errorf("%s 行情不足", symbol)
-		}
-	}
+	f, err := fetchStockHistory(symbol, bars)
 	if err != nil {
 		// 网络失败时退回旧缓存，交给质量检查标注过期。
 		if cached := readCache(settings, symbol, 40); cached != nil {
@@ -149,16 +141,7 @@ func LoadIndex(settings Settings, bars int, refresh bool) (*Frame, error) {
 			return addIndicators(cached.Clone()).Tail(bars), nil
 		}
 	}
-	f, err := fetchTencentKlineCode("sh"+indexSymbol, bars, false)
-	if err != nil || f == nil || f.Len() < 60 {
-		alt, altErr := fetchSinaKlineCode("sh"+indexSymbol, min(max(bars, 120), 1023))
-		if altErr == nil && alt != nil && alt.Len() >= 60 {
-			f = alt
-			err = nil
-		} else if err == nil {
-			err = fmt.Errorf("沪深300行情不足")
-		}
-	}
+	f, err := fetchIndexHistory(bars)
 	if err != nil {
 		if cached := readCache(settings, indexSymbol, 60); cached != nil {
 			return addIndicators(cached.Clone()).Tail(bars), nil
@@ -215,6 +198,143 @@ func LoadMarket(settings Settings, watchlist []Watch, symbols map[string]bool, b
 	close(jobs)
 	wg.Wait()
 	return out, index, errorsOut
+}
+
+// ── 多源回退：东财 qfq → 新浪 qfq → 腾讯 qfq ─────────────
+
+type historySource struct {
+	name string
+	fn   func() (*Frame, error)
+}
+
+func fetchStockHistory(symbol string, bars int) (*Frame, error) {
+	sources := []historySource{
+		{"东方财富", func() (*Frame, error) { return fetchEastmoneyKline(symbol, bars) }},
+		{"新浪", func() (*Frame, error) { return fetchSinaKline(symbol, min(max(bars, 120), 1023)) }},
+		{"腾讯", func() (*Frame, error) { return fetchTencentKline(symbol, bars) }},
+	}
+	return firstHistory(sources, 40)
+}
+
+func fetchIndexHistory(bars int) (*Frame, error) {
+	sources := []historySource{
+		{"东方财富", func() (*Frame, error) { return fetchEastmoneyKline(indexSymbol, bars) }},
+		{"新浪", func() (*Frame, error) { return fetchSinaKlineCode("sh"+indexSymbol, min(max(bars, 120), 1023)) }},
+		{"腾讯", func() (*Frame, error) { return fetchTencentKlineCode("sh"+indexSymbol, bars, false) }},
+	}
+	return firstHistory(sources, 60)
+}
+
+// firstHistory 按顺序尝试数据源，返回第一个根数达标的结果。
+func firstHistory(sources []historySource, minBars int) (*Frame, error) {
+	var lastErr error
+	for _, source := range sources {
+		f, err := source.fn()
+		if err == nil && f != nil && f.Len() >= minBars {
+			return f, nil
+		}
+		if err != nil {
+			lastErr = err
+		} else {
+			lastErr = fmt.Errorf("%s行情不足", source.name)
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("所有行情源都失败")
+	}
+	return nil, lastErr
+}
+
+// ── 东方财富前复权日线（主源） ────────────────────────────
+
+func eastmoneySecID(symbol string) string {
+	if symbol == indexSymbol {
+		return "1." + symbol
+	}
+	if strings.HasPrefix(symbol, "6") || strings.HasPrefix(symbol, "9") {
+		return "1." + symbol
+	}
+	return "0." + symbol
+}
+
+func fetchEastmoneyKline(symbol string, bars int) (*Frame, error) {
+	if bars < 60 {
+		bars = 60
+	}
+	fqt := "1"
+	if symbol == indexSymbol {
+		fqt = "0" // 指数不做复权
+	}
+	q := url.Values{}
+	q.Set("secid", eastmoneySecID(symbol))
+	q.Set("ut", "fa5fd1943c7b386f172d6893dbfba10b")
+	q.Set("fields1", "f1,f2,f3,f4,f5,f6")
+	q.Set("fields2", "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61")
+	q.Set("klt", "101") // 日线
+	q.Set("fqt", fqt)   // 1=前复权
+	q.Set("beg", "0")
+	q.Set("end", "20500101")
+	q.Set("lmt", "10000")
+	api := "https://push2his.eastmoney.com/api/qt/stock/kline/get?" + q.Encode()
+	req, _ := http.NewRequest(http.MethodGet, api, nil)
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Referer", "https://quote.eastmoney.com/")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	var payload struct {
+		Data *struct {
+			Klines []string `json:"klines"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, err
+	}
+	if payload.Data == nil || len(payload.Data.Klines) == 0 {
+		return nil, errors.New("东方财富行情为空")
+	}
+	f := &Frame{Symbol: symbol, Ind: map[string][]float64{}}
+	for _, line := range payload.Data.Klines {
+		// f51 日期, f52 开, f53 收, f54 高, f55 低, f56 成交量(股), f57 成交额(元)
+		parts := strings.Split(line, ",")
+		if len(parts) < 7 {
+			continue
+		}
+		d, ok := ParseDate(parts[0])
+		if !ok {
+			continue
+		}
+		o, _ := strconv.ParseFloat(parts[1], 64)
+		c, _ := strconv.ParseFloat(parts[2], 64)
+		h, _ := strconv.ParseFloat(parts[3], 64)
+		l, _ := strconv.ParseFloat(parts[4], 64)
+		v, _ := strconv.ParseFloat(parts[5], 64)
+		amt, _ := strconv.ParseFloat(parts[6], 64)
+		if c <= 0 || o <= 0 || h <= 0 || l <= 0 {
+			continue
+		}
+		f.Dates = append(f.Dates, d)
+		f.Open = append(f.Open, o)
+		f.High = append(f.High, h)
+		f.Low = append(f.Low, l)
+		f.Close = append(f.Close, c)
+		f.Volume = append(f.Volume, v)
+		f.Amount = append(f.Amount, amt)
+	}
+	if f.Len() == 0 {
+		return nil, errors.New("东方财富行情为空")
+	}
+	f.SortAndDedup()
+	if f.Len() > bars {
+		f = f.Tail(bars)
+	}
+	return f, nil
 }
 
 // ── 腾讯前复权日线 ────────────────────────────────────────
@@ -375,10 +495,14 @@ func sortStrings(items []string) {
 	}
 }
 
-// ── 新浪日线回退 ──────────────────────────────────────────
+// ── 新浪前复权日线（原始价 ÷ 复权因子） ──────────────────
 
 func fetchSinaKline(symbol string, bars int) (*Frame, error) {
 	return fetchSinaKlineCode(ExchangeCode(symbol), bars)
+}
+
+func sinaIsIndex(code string) bool {
+	return code == "sh"+indexSymbol || code == "sz"+indexSymbol || code == indexSymbol
 }
 
 func fetchSinaKlineCode(code string, bars int) (*Frame, error) {
@@ -402,6 +526,17 @@ func fetchSinaKlineCode(code string, bars int) (*Frame, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
 		return nil, err
 	}
+	if len(rows) == 0 {
+		return nil, errors.New("新浪行情为空")
+	}
+	// 个股用新浪前复权因子把原始价换算成前复权价；指数不复权。
+	var factors []sinaFactor
+	if !sinaIsIndex(code) {
+		factors, err = fetchSinaFactors(code)
+		if err != nil {
+			return nil, fmt.Errorf("新浪复权因子获取失败: %w", err)
+		}
+	}
 	f := &Frame{Symbol: code, Ind: map[string][]float64{}}
 	for _, row := range rows {
 		d, ok := ParseDate(row.Day)
@@ -416,6 +551,13 @@ func fetchSinaKlineCode(code string, bars int) (*Frame, error) {
 		if c <= 0 {
 			continue
 		}
+		if len(factors) > 0 {
+			factor, ok := sinaFactorAt(factors, d)
+			if !ok || factor <= 0 {
+				continue
+			}
+			o, h, l, c = o/factor, h/factor, l/factor, c/factor
+		}
 		f.Dates = append(f.Dates, d)
 		f.Open = append(f.Open, o)
 		f.High = append(f.High, h)
@@ -429,6 +571,81 @@ func fetchSinaKlineCode(code string, bars int) (*Frame, error) {
 	}
 	f.SortAndDedup()
 	return f, nil
+}
+
+type sinaFactor struct {
+	Date   time.Time
+	Factor float64
+}
+
+// fetchSinaFactors 读取新浪前复权因子，形如：
+// var sz000333qfq={"total":17,"data":[{"d":"2026-11-30","f":"1.0"},...]};
+func fetchSinaFactors(code string) ([]sinaFactor, error) {
+	api := fmt.Sprintf("https://finance.sina.com.cn/realstock/company/%s/qfq.js", code)
+	req, _ := http.NewRequest(http.MethodGet, api, nil)
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Referer", "https://finance.sina.com.cn")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	text := string(body)
+	start := strings.Index(text, "{")
+	end := strings.LastIndex(text, "}")
+	if start < 0 || end <= start {
+		return nil, errors.New("新浪复权因子格式异常")
+	}
+	var payload struct {
+		Data []struct {
+			D string `json:"d"`
+			F string `json:"f"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(text[start:end+1]), &payload); err != nil {
+		return nil, err
+	}
+	out := make([]sinaFactor, 0, len(payload.Data))
+	for _, item := range payload.Data {
+		d, ok := ParseDate(item.D)
+		if !ok {
+			continue
+		}
+		fv, err := strconv.ParseFloat(item.F, 64)
+		if err != nil || fv <= 0 {
+			continue
+		}
+		out = append(out, sinaFactor{Date: dateOnly(d), Factor: fv})
+	}
+	if len(out) == 0 {
+		return nil, errors.New("新浪复权因子为空")
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Date.Before(out[j].Date) })
+	return out, nil
+}
+
+// sinaFactorAt 取不晚于该交易日的最近一次复权因子。
+func sinaFactorAt(factors []sinaFactor, day time.Time) (float64, bool) {
+	day = dateOnly(day)
+	lo, hi := 0, len(factors)-1
+	found := -1
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		if !factors[mid].Date.After(day) {
+			found = mid
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if found < 0 {
+		return 0, false
+	}
+	return factors[found].Factor, true
 }
 
 // ── 实时快照 ──────────────────────────────────────────────

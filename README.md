@@ -148,7 +148,7 @@ make open
 
 ## 数据与隐私
 
-- 日线：腾讯 `web.ifzq.gtimg.cn`，失败回退新浪 `money.finance.sina.com.cn`。
+- 日线：东方财富前复权 `push2his.eastmoney.com`，失败回退新浪前复权（原始价 ÷ `qfq.js` 因子），再回退腾讯 `web.ifzq.gtimg.cn`。
 - 实时快照：腾讯 `qt.gtimg.cn`，失败回退新浪 `hq.sinajs.cn`。
 - 公告/解禁：东方财富公开接口。
 - 外盘：腾讯恒生、美国三大指数，仅用于风险降档。
