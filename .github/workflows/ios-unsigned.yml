@@ -32,7 +32,9 @@ concurrency:
 jobs:
   build:
     name: Build unsigned IPA
-    runs-on: macos-15
+    # macos-15（arm64）在高峰期经常拿不到 runner；Intel 队列通常更稳，
+    # 产物一样是 arm64 真机包，和 runner 架构无关。
+    runs-on: macos-15-intel
     timeout-minutes: 60
     env:
       BUNDLE_ID: ${{ github.event.inputs.bundle_id || 'com.example.asharedesk' }}
