@@ -142,3 +142,29 @@ func TestSuggestTargetRequiresPosition(t *testing.T) {
 		t.Fatal("没有持仓时应返回错误")
 	}
 }
+
+func TestSuggestTargetWarnsWhenUnderwater(t *testing.T) {
+	f := syntheticFrame("TEST", 160)
+	price := f.Close[f.Len()-1]
+	pos := Position{
+		Symbol: "TEST", Name: "测试股", Qty: 1000,
+		AvgCost: price * 1.15, EntryPrice: price * 1.15,
+		Stop: price * 0.9, Target: price * 1.3,
+	}
+	adv, err := SuggestTarget(pos, f, DefaultSettings())
+	if err != nil {
+		t.Fatalf("SuggestTarget: %v", err)
+	}
+	if !strings.Contains(adv.Warning, "浮亏") {
+		t.Errorf("浮亏持仓应给出风险提示: %q", adv.Warning)
+	}
+	if len(adv.Tranches) > 0 && adv.Tranches[0].Price < adv.Entry {
+		if !strings.Contains(adv.Tranches[0].Basis, "减亏") {
+			t.Errorf("低于成本的档位应标注减亏位: %q", adv.Tranches[0].Basis)
+		}
+	}
+	text := FormatTargetAdvice(adv)
+	if !strings.Contains(text, "不能保本") {
+		t.Errorf("T1 低于成本时不应建议把止损移到成本:\n%s", text)
+	}
+}

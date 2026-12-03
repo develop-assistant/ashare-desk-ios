@@ -150,9 +150,14 @@ func SuggestTarget(pos Position, f *Frame, s Settings) (TargetAdvice, error) {
 		if p <= 0 {
 			continue
 		}
+		basis := clusterBasisAt(item.c, p, atr, 4)
+		// 现价低于成本时，离成本最近的阻力其实是减亏离场，不是盈利止盈。
+		if p < entry {
+			basis = "减亏位 · " + basis
+		}
 		adv.Tranches = append(adv.Tranches, TargetTranche{
 			Label: item.label, Price: p, Low: round2(item.c.low), High: round2(item.c.high),
-			Qty: qtys[idx], Pct: weights[idx], Basis: clusterBasisAt(item.c, p, atr, 4),
+			Qty: qtys[idx], Pct: weights[idx], Basis: basis,
 			Profit:    round2((p - entry) * float64(qtys[idx])),
 			RMultiple: round2((p - entry) / risk),
 		})
@@ -698,6 +703,22 @@ func targetWarning(a TargetAdvice, pos Position) string {
 				a.Resistance, distATR))
 		}
 	}
+	if a.Price < a.Entry {
+		t1Under := len(a.Tranches) > 0 && a.Tranches[0].Price < a.Entry
+		switch {
+		case t1Under:
+			warnings = append(warnings, fmt.Sprintf(
+				"现价 %.2f 和 T1 %.2f 都低于成本 %.2f，当前是浮亏状态；第一档阻力只是减亏离场，不是盈利止盈。先控制仓位，不要用加仓摊薄成本代替止损纪律。",
+				a.Price, a.Tranches[0].Price, a.Entry))
+			warnings = append(warnings, fmt.Sprintf(
+				"T1 %.2f 成交后仍为亏损；它用于降低风险敞口，不应被当作“已经止盈”。",
+				a.Tranches[0].Price))
+		default:
+			warnings = append(warnings, fmt.Sprintf(
+				"现价 %.2f 低于成本 %.2f，当前是浮亏状态；但 T1 已在成本之上，反弹到 T1 时优先减仓，并考虑把止损移到成本。",
+				a.Price, a.Entry))
+		}
+	}
 	return strings.Join(warnings, "\n")
 }
 
@@ -720,8 +741,15 @@ func FormatTargetAdvice(a TargetAdvice) string {
 		b.WriteString("⚠️ " + a.Warning + "\n")
 	}
 	if len(a.Tranches) > 0 {
-		fmt.Fprintf(&b, "止损管理：T1 成交后上移到成本 %.2f；T2 成交后上移到 T1 %.2f 附近。\n",
-			a.Entry, a.Tranches[0].Price)
+		t1 := a.Tranches[0].Price
+		switch {
+		case a.Entry <= 0:
+			// 没有成本就不谈保本。
+		case t1 > a.Entry:
+			fmt.Fprintf(&b, "止损管理：T1 成交后上移到成本 %.2f；T2 成交后上移到 T1 %.2f 附近。\n", a.Entry, t1)
+		default:
+			fmt.Fprintf(&b, "止损管理：T1 %.2f 低于成本 %.2f，成交后仍不能保本；止损最多上移到 T1 下方约 1×ATR，等价格重新站上成本后再谈保本。\n", t1, a.Entry)
+		}
 	}
 	b.WriteString("这是只读建议，不自动改账本；不构成投资建议。")
 	return b.String()
