@@ -242,6 +242,30 @@ func (m *Mobile) UpdateSettings(patchJSON string) string {
 	return okJSON(settings)
 }
 
+// UpdateSettingsAndCash 一次保存设置与可用资金，返回更新后的整屏状态。
+func (m *Mobile) UpdateSettingsAndCash(patchJSON string, cash float64) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, err := m.desk.ApplySettingsJSON(patchJSON); err != nil {
+		return errJSON(err)
+	}
+	if _, err := m.desk.SetCash(cash); err != nil {
+		return errJSON(err)
+	}
+	return okJSON(m.desk.LoadState())
+}
+
+// SetCash 直接设置可用资金，用于接入 App 前已有持仓/现金的场景。
+func (m *Mobile) SetCash(amount float64) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	account, err := m.desk.SetCash(amount)
+	if err != nil {
+		return errJSON(err)
+	}
+	return okJSON(account)
+}
+
 // Reset 清空账本并重新灌入默认自选池。
 func (m *Mobile) Reset() string {
 	m.mu.Lock()

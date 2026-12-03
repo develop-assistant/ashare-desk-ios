@@ -354,6 +354,21 @@ func (d *Desk) Reset() error {
 	return nil
 }
 
+// SetCash 直接设置可用资金。用于接入 App 前已有持仓/现金的场景：
+// 录入持仓后把现金改成券商里的真实可用资金，权益 = 可用资金 + 持仓市值。
+func (d *Desk) SetCash(amount float64) (Account, error) {
+	if amount < 0 {
+		return Account{}, fmt.Errorf("可用资金不能为负")
+	}
+	s := d.Settings()
+	account := d.store.Account(s.Capital)
+	account.Cash = round2(amount)
+	if err := d.store.SaveAccount(account); err != nil {
+		return account, err
+	}
+	return account, nil
+}
+
 // RefreshQuotes 返回持仓、挂单和自选池的实时快照。
 func (d *Desk) RefreshQuotes() map[string]Quote {
 	d.mu.Lock()

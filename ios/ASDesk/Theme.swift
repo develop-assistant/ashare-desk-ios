@@ -20,6 +20,11 @@ enum Fmt {
         return String(format: "¥%.2f", value)
     }
 
+    static func signedMoney(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "—" }
+        return String(format: "¥%+.0f", value)
+    }
+
     static func price(_ value: Double?) -> String {
         guard let value, value.isFinite else { return "—" }
         return String(format: "%.2f", value)

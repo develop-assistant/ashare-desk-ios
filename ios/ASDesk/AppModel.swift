@@ -322,7 +322,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - 设置
 
-    func applySettings(_ patch: [String: Any]) {
+    func applySettings(_ patch: [String: Any], cash: Double? = nil) {
         guard let bridge else { return }
         guard JSONSerialization.isValidJSONObject(patch),
               let rawData = try? JSONSerialization.data(withJSONObject: patch),
@@ -332,13 +332,24 @@ final class AppModel: ObservableObject {
         }
         busy = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let raw = bridge.updateSettings(text)
+            let raw: String
+            if let cash {
+                raw = bridge.updateSettingsAndCash(text, cash: cash)
+            } else {
+                raw = bridge.updateSettings(text)
+            }
             DispatchQueue.main.async {
                 self.busy = false
                 do {
-                    _ = try Bridge.decode(raw, as: Settings.self)
-                    self.toast("设置已保存")
-                    self.reload(showProgress: false)
+                    if cash == nil {
+                        _ = try Bridge.decode(raw, as: Settings.self)
+                        self.toast("设置已保存")
+                        self.reload(showProgress: false)
+                    } else {
+                        self.state = try Bridge.decode(raw, as: DeskState.self)
+                        self.configureNotifications()
+                        self.toast("设置已保存")
+                    }
                 } catch {
                     self.present(error)
                 }

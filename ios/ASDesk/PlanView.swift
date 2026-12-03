@@ -113,6 +113,10 @@ struct PlanView: View {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                 MetricTile(label: "现金", value: Fmt.money(status?.cash ?? model.state?.account.cash))
                 MetricTile(label: "持仓市值", value: Fmt.money(status?.gross))
+                MetricTile(label: "累计盈亏", value: Fmt.signedMoney(status?.totalPnl),
+                           tint: Fmt.pnlColor(status?.totalPnl))
+                MetricTile(label: "累计收益率", value: Fmt.signedPct(status?.totalPnlPct),
+                           tint: Fmt.pnlColor(status?.totalPnlPct))
                 MetricTile(label: "持仓只数", value: "\(status?.positions?.count ?? model.state?.positions?.count ?? 0) / \(model.state?.settings.maxPositions ?? 0)")
                 MetricTile(label: "待成交", value: "\(status?.pending?.count ?? model.state?.pending?.count ?? 0) 笔")
             }

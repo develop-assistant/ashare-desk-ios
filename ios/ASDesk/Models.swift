@@ -280,6 +280,9 @@ struct StatusSnapshot: Codable {
     var cash: Double
     var gross: Double
     var drawdown: Double
+    var initialCapital: Double
+    var totalPnl: Double
+    var totalPnlPct: Double
     var positions: [Position]?
     var pending: [PendingOrder]?
     var plan: Plan?

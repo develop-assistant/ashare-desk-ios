@@ -134,3 +134,36 @@ func TestSetStopZeroUsesSuggestedStop(t *testing.T) {
 		t.Fatalf("止损 %.2f 不应高于现价 %.2f", pos.Stop, frame.Last("close"))
 	}
 }
+
+func TestUpdateSettingsAndCashBridge(t *testing.T) {
+	dir := t.TempDir()
+	m, err := NewMobile(dir)
+	if err != nil {
+		t.Fatalf("NewMobile: %v", err)
+	}
+	env := decodeEnvelope(t, m.UpdateSettingsAndCash(`{"capital":200000}`, 5000))
+	if !env.OK {
+		t.Fatalf("UpdateSettingsAndCash 失败: %s", env.Message)
+	}
+	var state engine.DeskState
+	if err := json.Unmarshal(env.Data, &state); err != nil {
+		t.Fatalf("decode state: %v", err)
+	}
+	if state.Settings.Capital != 200000 {
+		t.Errorf("capital=%v want 200000", state.Settings.Capital)
+	}
+	if state.Account.Cash != 5000 {
+		t.Errorf("cash=%v want 5000", state.Account.Cash)
+	}
+	if state.Status.InitialCapital != 200000 {
+		t.Errorf("status initial capital=%v want 200000", state.Status.InitialCapital)
+	}
+
+	check, err := engine.OpenStore(dir)
+	if err != nil {
+		t.Fatalf("重新打开账本: %v", err)
+	}
+	if acc := check.Account(200000); acc.Cash != 5000 {
+		t.Errorf("持久化 cash=%v want 5000", acc.Cash)
+	}
+}

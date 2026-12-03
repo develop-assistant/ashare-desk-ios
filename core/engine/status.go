@@ -8,15 +8,18 @@ import (
 
 // StatusSnapshot 一屏状态，只读，不联网。
 type StatusSnapshot struct {
-	Equity    float64        `json:"equity"`
-	Cash      float64        `json:"cash"`
-	Gross     float64        `json:"gross"`
-	Drawdown  float64        `json:"drawdown"`
-	Positions []Position     `json:"positions"`
-	Pending   []PendingOrder `json:"pending"`
-	Plan      *Plan          `json:"plan,omitempty"`
-	Warnings  []string       `json:"warnings"`
-	Text      string         `json:"text"`
+	Equity         float64        `json:"equity"`
+	Cash           float64        `json:"cash"`
+	Gross          float64        `json:"gross"`
+	Drawdown       float64        `json:"drawdown"`
+	InitialCapital float64        `json:"initial_capital"`
+	TotalPnl       float64        `json:"total_pnl"`
+	TotalPnlPct    float64        `json:"total_pnl_pct"`
+	Positions      []Position     `json:"positions"`
+	Pending        []PendingOrder `json:"pending"`
+	Plan           *Plan          `json:"plan,omitempty"`
+	Warnings       []string       `json:"warnings"`
+	Text           string         `json:"text"`
 }
 
 func positionsValue(positions []Position) float64 {
@@ -55,9 +58,18 @@ func BuildStatus(store *Store, s Settings) StatusSnapshot {
 	if peak > 0 {
 		drawdown = equity/peak - 1
 	}
+	initial := s.Capital
+	totalPnl := 0.0
+	totalPnlPct := 0.0
+	if initial > 0 {
+		totalPnl = equity - initial
+		totalPnlPct = totalPnl / initial
+	}
 	lines := []string{"【今日状态】"}
 	lines = append(lines, fmt.Sprintf("权益 ¥%.0f  现金 ¥%.0f  持仓市值 ¥%.0f  回撤 %.1f%%",
 		equity, account.Cash, gross, drawdown*100))
+	lines = append(lines, fmt.Sprintf("累计盈亏 ¥%+.0f（%+.1f%%），初始资金 ¥%.0f",
+		totalPnl, totalPnlPct*100, initial))
 	if plan != nil {
 		lines = append(lines, fmt.Sprintf("计划 %s（生成 %s）：%d 买 / %d 卖，风险系数 %.2f",
 			blank(plan.AsOf), blank(plan.GeneratedAt), len(plan.Entries), len(plan.Exits), plan.RiskScale))
@@ -135,7 +147,9 @@ func BuildStatus(store *Store, s Settings) StatusSnapshot {
 	lines = append(lines, "只读汇总，不自动下单。")
 	return StatusSnapshot{
 		Equity: round2(equity), Cash: round2(account.Cash), Gross: round2(gross),
-		Drawdown: round4(drawdown), Positions: positions, Pending: pending,
+		Drawdown: round4(drawdown), InitialCapital: round2(initial),
+		TotalPnl: round2(totalPnl), TotalPnlPct: round4(totalPnlPct),
+		Positions: positions, Pending: pending,
 		Plan: plan, Warnings: warnings, Text: strings.Join(lines, "\n"),
 	}
 }

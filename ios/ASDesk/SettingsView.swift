@@ -11,6 +11,15 @@ struct SettingsView: View {
             Form {
                 Section {
                     numberRow("初始资金", text: $draft.capital, suffix: "元")
+                    numberRow("可用资金", text: $draft.cash, suffix: "元")
+                    accountSummary
+                } header: {
+                    Text("账户资金")
+                } footer: {
+                    Text("接入 App 前已有持仓时：先录入持仓，再把“可用资金”改成券商里的真实可用资金。总权益 = 可用资金 + 持仓市值（按最近一次扫描的收盘价估算）；累计盈亏相对初始资金计算。")
+                }
+
+                Section {
                     numberRow("最多持仓", text: $draft.maxPositions, suffix: "只")
                     numberRow("每日新开仓", text: $draft.maxNewPerDay, suffix: "笔")
                     numberRow("单票上限", text: $draft.maxSinglePct, suffix: "%")
@@ -129,7 +138,7 @@ struct SettingsView: View {
             }
             .onAppear {
                 if let settings = model.state?.settings {
-                    draft = SettingsDraft(settings: settings)
+                    draft = SettingsDraft(settings: settings, cash: model.state?.account.cash)
                 }
             }
             .confirmationDialog("清空账本？", isPresented: $showReset, titleVisibility: .visible) {
@@ -173,7 +182,51 @@ struct SettingsView: View {
             "deepseek_key": draft.deepseekKey,
             "deepseek_model": draft.deepseekModel
         ]
-        model.applySettings(patch)
+        let currentCash = model.state?.account.cash ?? draftCash
+        let cashChanged = abs(draftCash - currentCash) > 0.005
+        model.applySettings(patch, cash: cashChanged ? draftCash : nil)
+    }
+
+    // 可用资金在账户状态里，保存时单独写回；这里用草稿值做即时预览。
+    private var draftCash: Double {
+        max(0, draft.double(draft.cash, fallback: model.state?.account.cash ?? 0))
+    }
+
+    private var draftCapital: Double {
+        draft.double(draft.capital, fallback: model.state?.settings.capital ?? 100_000)
+    }
+
+    private var grossValue: Double { model.state?.status.gross ?? 0 }
+
+    private var equityValue: Double { draftCash + grossValue }
+
+    private var pnlValue: Double { equityValue - draftCapital }
+
+    private var pnlPctValue: Double {
+        draftCapital > 0 ? pnlValue / draftCapital : 0
+    }
+
+    private var accountSummary: some View {
+        VStack(spacing: 8) {
+            summaryRow("持仓市值", Fmt.money(grossValue), color: .primary)
+            summaryRow("总权益", Fmt.money(equityValue), color: .primary)
+            summaryRow("累计盈亏",
+                       "\(Fmt.signedMoney(pnlValue))（\(Fmt.signedPct(pnlPctValue))）",
+                       color: Fmt.pnlColor(pnlPctValue))
+        }
+        .padding(.top, 4)
+    }
+
+    private func summaryRow(_ title: String, _ value: String, color: Color) -> some View {
+        HStack {
+            Text(title).foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(color)
+                .monospacedDigit()
+        }
+        .font(.subheadline)
     }
 
     private func numberRow(_ title: String, text: Binding<String>, suffix: String) -> some View {
@@ -191,6 +244,7 @@ struct SettingsView: View {
 
 private struct SettingsDraft {
     var capital = "100000"
+    var cash = "100000"
     var maxPositions = "5"
     var maxNewPerDay = "2"
     var maxSinglePct = "18"
@@ -220,8 +274,9 @@ private struct SettingsDraft {
 
     init() {}
 
-    init(settings: Settings) {
+    init(settings: Settings, cash: Double? = nil) {
         capital = SettingsDraft.plain(settings.capital)
+        self.cash = SettingsDraft.plain(cash ?? settings.capital)
         maxPositions = "\(settings.maxPositions)"
         maxNewPerDay = "\(settings.maxNewPerDay)"
         maxSinglePct = SettingsDraft.plain(settings.maxSingle * 100)
