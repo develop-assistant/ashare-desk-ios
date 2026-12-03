@@ -97,6 +97,15 @@ com.yourname.asharedesk
 
 不要直接用 `com.example.asharedesk`，很容易和别人的 App ID 冲突，免费签名会失败。
 
+也可以直接推一个 `v*` 标签自动触发（使用 workflow 里的默认 Bundle ID）：
+
+```bash
+git tag -a v0.1.2 -m "build"
+git push origin v0.1.2
+```
+
+> Runner 目前固定为 `macos-15-intel`。`macos-15`（arm64）在高峰期经常排队十几分钟后被平台取消，报 “The job was not acquired by Runner”；Intel 队列更稳，产物仍是 arm64 真机包，与 runner 架构无关。
+
 ### 3.2 工作流做了什么
 
 ```text
@@ -136,6 +145,12 @@ Artifact 默认保留 30 天。
 ```bash
 gh run list --workflow ios-unsigned.yml
 gh run download <run-id> -n ASDesk-unsigned-<run_number>
+```
+
+公开仓库还可以用 nightly.link 免登录直链（把 run id 和 artifact 名换成实际的）：
+
+```bash
+curl -L "https://nightly.link/develop-assistant/ashare-desk-ios/actions/runs/<run-id>/ASDesk-unsigned-<run_number>.zip" -o artifact.zip
 ```
 
 ### 3.4 校验 IPA

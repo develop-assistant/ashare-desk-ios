@@ -168,7 +168,7 @@ make open
 3. **回测有幸存者偏差。** 当前自选池不是历史成分股，退市股也不在池里。回测只能检查纪律，不能预测收益。
 4. **公开接口会变。** 腾讯/新浪/东方财富没有 SLA。接口失败时内核会回退缓存并标注过期，不会假装数据是新的。
 5. **没有 Level-2 / 逐笔 / 分钟级信号。** 日线策略不需要，也不假装有。
-6. **本仓库的 iOS 编译未在当前机器验证。** 当前开发环境是 macOS 12 + 仅 Command Line Tools，没有 Xcode / iOS SDK / gomobile。Go 内核已用 host 构建与测试验证；iOS 工程需在装有完整 Xcode 的 Mac 上跑一次。
+6. **本机没有完整 Xcode，iOS 编译在云端验证。** 当前开发环境是 macOS + 仅 Command Line Tools。Go 内核用 `make host` 验证；iOS 工程通过 GitHub Actions 的 `macos-15-intel` runner 完整编译、校验 `Payload/ASDesk.app` 并产出无签名 IPA，可下载后用 Sideloadly 侧载。
 
 ---
 
