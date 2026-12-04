@@ -177,6 +177,17 @@ func (m *Mobile) TargetAdvice(query string) string {
 	return okJSON(map[string]any{"advice": advice, "text": text})
 }
 
+// AdoptTargetAdvice 人工确认后采用止盈建议：写入主目标，并按技术建议上移止损。
+func (m *Mobile) AdoptTargetAdvice(query string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	message, err := m.desk.AdoptTargetAdvice(query)
+	if err != nil {
+		return errJSON(err)
+	}
+	return messageJSON(message, nil)
+}
+
 // Card 生成单票信号卡。
 func (m *Mobile) Card(query string, includeEvents bool) string {
 	m.mu.Lock()

@@ -289,6 +289,11 @@ func (d *Desk) TargetAdvice(query string) (TargetAdvice, string, error) {
 	return adv, FormatTargetAdvice(adv), nil
 }
 
+// AdoptTargetAdvice 人工确认后把止盈建议写入账本：目标 = 主目标，止损只上移。
+func (d *Desk) AdoptTargetAdvice(query string) (string, error) {
+	return AdoptTargetAdvice(d.store, d.Settings(), query)
+}
+
 // Card 生成信号卡。
 func (d *Desk) Card(query string, includeEvents bool) (SignalCard, error) {
 	d.mu.Lock()

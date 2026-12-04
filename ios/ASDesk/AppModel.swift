@@ -171,6 +171,31 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // 人工确认后采用止盈建议：写入主目标，并按技术建议上移止损。
+    func adoptTargetAdvice(query: String,
+                           completion: @escaping (Result<String, Error>) -> Void) {
+        guard let bridge else {
+            completion(.failure(BridgeError.message("内核还没有准备好")))
+            return
+        }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.adoptTargetAdvice(query)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    let message = try Bridge.message(raw)
+                    self.toast(message)
+                    self.reload(showProgress: false)
+                    completion(.success(message))
+                } catch {
+                    self.present(error)
+                    completion(.failure(error))
+                }
+            }
+        }
+    }
+
     func cancelPending(query: String) {
         guard let bridge else { return }
         busy = true

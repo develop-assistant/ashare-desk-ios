@@ -168,3 +168,88 @@ func TestSuggestTargetWarnsWhenUnderwater(t *testing.T) {
 		t.Errorf("T1 低于成本时不应建议把止损移到成本:\n%s", text)
 	}
 }
+
+func TestAdoptTargetAdviceWritesTargetAndRaisesStop(t *testing.T) {
+	dir := t.TempDir()
+	s := DefaultSettings()
+	s.DataDir = dir
+	frame := recentFrame("002236", 260)
+	saveCache(s, frame)
+
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	price := frame.Last("close")
+	pos := Position{
+		Symbol: "002236", Name: "大华股份", Sector: "AI视觉", Qty: 500,
+		AvgCost: price * 0.95, EntryPrice: price * 0.95,
+		Stop: price * 0.9, Target: price * 1.5,
+		Strategy: "manual", OpenedOn: DateText(frame.Dates[100]),
+		CostTotal: price * 0.95 * 500, LastPrice: price,
+	}
+	if err := store.UpsertPosition(pos); err != nil {
+		t.Fatalf("UpsertPosition: %v", err)
+	}
+
+	adv, err := TargetAdviceFor(store, s, "002236")
+	if err != nil {
+		t.Fatalf("TargetAdviceFor: %v", err)
+	}
+	if adv.StopSuggested <= 0 || adv.StopSuggested >= adv.Price {
+		t.Fatalf("止损建议无效: %+v", adv)
+	}
+	msg, err := AdoptTargetAdvice(store, s, "002236")
+	if err != nil {
+		t.Fatalf("AdoptTargetAdvice: %v", err)
+	}
+	if !strings.Contains(msg, "目标") {
+		t.Errorf("确认信息缺少目标价变化: %s", msg)
+	}
+
+	updated := FindPosition(store.Positions(), "002236")
+	if updated == nil {
+		t.Fatal("采用后找不到持仓")
+	}
+	if updated.Target != round2(adv.Primary) {
+		t.Errorf("目标=%v want %v", updated.Target, round2(adv.Primary))
+	}
+	if updated.Stop < round2(pos.Stop) {
+		t.Errorf("止损被下调: %v < %v", updated.Stop, pos.Stop)
+	}
+	if updated.Stop >= price {
+		t.Errorf("止损 %v 应低于现价 %v", updated.Stop, price)
+	}
+}
+
+func TestAdoptTargetAdviceNeverLowersStop(t *testing.T) {
+	dir := t.TempDir()
+	s := DefaultSettings()
+	s.DataDir = dir
+	frame := recentFrame("002236", 260)
+	saveCache(s, frame)
+
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	price := frame.Last("close")
+	tightStop := round2(price * 0.995)
+	if err := store.UpsertPosition(Position{
+		Symbol: "002236", Name: "大华股份", Sector: "AI视觉", Qty: 500,
+		AvgCost: price * 0.95, EntryPrice: price * 0.95,
+		Stop: tightStop, Target: price * 1.5,
+		Strategy: "manual", OpenedOn: DateText(frame.Dates[100]),
+		CostTotal: price * 0.95 * 500, LastPrice: price,
+	}); err != nil {
+		t.Fatalf("UpsertPosition: %v", err)
+	}
+
+	if _, err := AdoptTargetAdvice(store, s, "002236"); err != nil {
+		t.Fatalf("AdoptTargetAdvice: %v", err)
+	}
+	updated := FindPosition(store.Positions(), "002236")
+	if updated.Stop != tightStop {
+		t.Errorf("更紧的止损不应被放宽: got %v want %v", updated.Stop, tightStop)
+	}
+}

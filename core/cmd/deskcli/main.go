@@ -112,6 +112,12 @@ func main() {
 		}
 		_, text, err := desk.TargetAdvice(rest[0])
 		out(text, err)
+	case "adopt":
+		if len(rest) == 0 {
+			fatal("用法：deskcli adopt 002236")
+		}
+		msg, err := desk.AdoptTargetAdvice(rest[0])
+		out(msg, err)
 	case "intraday":
 		fs := flag.NewFlagSet("intraday", flag.ExitOnError)
 		auction := fs.Bool("auction", false, "输出 9:25 集合竞价清单")
@@ -281,6 +287,7 @@ func usage() {
   stop        人工上移止损：stop 002236 12.30（省略价格则用建议价）
   advice      查看止损建议：advice 002236
   target      查看科学止盈建议：target 002236
+  adopt       采用止盈建议并上移止损：adopt 002236
   intraday    盘中风控检查（--auction --mock --force）
   backtest    历史回测（--years 2 --start --end --refresh）
   screen      筛选（--symbols --days --top --limit --refresh）
