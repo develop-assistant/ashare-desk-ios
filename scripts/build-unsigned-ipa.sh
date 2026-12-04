@@ -71,5 +71,25 @@ if [[ ! -d "$APP" ]]; then
   exit 1
 fi
 
+echo "==> 注入文件共享开关"
+# Xcode 的 INFOPLIST_KEY_UIFileSharingEnabled 不会写入生成的 Info.plist，
+# 这里显式补上，保证“文件”App 能看到 Documents/ASDeskData。
+PLIST="$APP/Info.plist"
+plist_set_bool() {
+  local key="$1"
+  if /usr/libexec/PlistBuddy -c "Print :${key}" "$PLIST" >/dev/null 2>&1; then
+    /usr/libexec/PlistBuddy -c "Set :${key} true" "$PLIST"
+  else
+    /usr/libexec/PlistBuddy -c "Add :${key} bool true" "$PLIST"
+  fi
+}
+plist_set_bool "UIFileSharingEnabled"
+plist_set_bool "LSSupportsOpeningDocumentsInPlace"
+
+if [[ "$(/usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$PLIST")" != "true" ]]; then
+  echo "Info.plist 注入 UIFileSharingEnabled 失败" >&2
+  exit 1
+fi
+
 echo "==> 打包未签名 IPA"
 bash "$ROOT/scripts/package-unsigned-ipa.sh" "$APP" "$OUT"
