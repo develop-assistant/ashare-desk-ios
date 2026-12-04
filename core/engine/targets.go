@@ -34,14 +34,12 @@ type TargetAdvice struct {
 	Stop          float64         `json:"stop"`
 	Risk          float64         `json:"risk"`
 	CurrentTarget float64         `json:"current_target"`
-	CurrentStop   float64         `json:"current_stop"`
 	Primary       float64         `json:"primary"`
 	Low           float64         `json:"low"`
 	High          float64         `json:"high"`
 	UpsidePct     float64         `json:"upside_pct"`
 	RMultiple     float64         `json:"r_multiple"`
 	Resistance    float64         `json:"resistance"`
-	StopSuggested float64         `json:"stop_suggested"`
 	Tranches      []TargetTranche `json:"tranches"`
 	Reason        string          `json:"reason"`
 	Warning       string          `json:"warning"`
@@ -75,84 +73,7 @@ func TargetAdviceFor(store *Store, s Settings, query string) (TargetAdvice, erro
 	if err != nil || f == nil || f.Len() < 40 {
 		return TargetAdvice{}, fmt.Errorf("%s(%s) 止盈建议失败：没有足够的行情", pos.Name, pos.Symbol)
 	}
-	adv, err := SuggestTarget(*pos, f, s)
-	if err != nil {
-		return TargetAdvice{}, err
-	}
-	// 顺带给出技术止损建议，采用时只上移、不放宽。
-	if stopAdv, e := SuggestStop(*pos, f, s, accountEquity(store, s)); e == nil {
-		adv.StopSuggested = round2(stopAdv.Suggested)
-	}
-	return adv, nil
-}
-
-// accountEquity 计算现金 + 持仓市值，口径与止损建议、状态页一致。
-func accountEquity(store *Store, s Settings) float64 {
-	account := store.Account(s.Capital)
-	equity := account.Cash
-	for _, item := range store.Positions() {
-		p := item.LastPrice
-		if p <= 0 {
-			p = item.AvgCost
-		}
-		if p <= 0 {
-			p = item.EntryPrice
-		}
-		equity += p * float64(item.Qty)
-	}
-	return equity
-}
-
-// AdoptTargetAdvice 人工确认后采用止盈建议：写入主目标 T2，
-// 并按技术止损建议上移止损（只上移，不放宽）。目标价会参与 scan 的减半仓规则。
-func AdoptTargetAdvice(store *Store, s Settings, query string) (string, error) {
-	adv, err := TargetAdviceFor(store, s, query)
-	if err != nil {
-		return "", err
-	}
-	if adv.Primary <= 0 {
-		return "", fmt.Errorf("%s(%s) 没有可用的主目标", adv.Name, adv.Symbol)
-	}
-	if adv.Primary <= adv.Price {
-		return "", fmt.Errorf("主目标 %.2f 不高于现价 %.2f，当前结构没有可执行的止盈空间", adv.Primary, adv.Price)
-	}
-	positions := store.Positions()
-	pos := FindPosition(positions, query)
-	if pos == nil {
-		return "", fmt.Errorf("账上没有找到「%s」的持仓", query)
-	}
-	if pos.Stop > 0 && adv.Primary <= pos.Stop {
-		return "", fmt.Errorf("主目标 %.2f 必须高于止损 %.2f", adv.Primary, pos.Stop)
-	}
-
-	oldTarget, oldStop := pos.Target, pos.Stop
-	pos.Target = round2(adv.Primary)
-	if adv.StopSuggested > 0 && adv.StopSuggested < adv.Price {
-		if oldStop <= 0 || adv.StopSuggested > oldStop+0.001 {
-			pos.Stop = round2(adv.StopSuggested)
-		}
-	}
-	if err := store.UpsertPosition(*pos); err != nil {
-		return "", err
-	}
-
-	var b strings.Builder
-	if oldTarget > 0 && math.Abs(oldTarget-pos.Target) >= 0.001 {
-		fmt.Fprintf(&b, "✅ %s(%s) 目标 %.2f → %.2f\n", pos.Name, pos.Symbol, oldTarget, pos.Target)
-	} else {
-		fmt.Fprintf(&b, "✅ %s(%s) 目标设为 %.2f\n", pos.Name, pos.Symbol, pos.Target)
-	}
-	switch {
-	case oldStop > 0 && math.Abs(oldStop-pos.Stop) >= 0.001:
-		fmt.Fprintf(&b, "✅ 止损 %.2f → %.2f（只上移，不放宽）\n", oldStop, pos.Stop)
-	case oldStop <= 0 && pos.Stop > 0:
-		fmt.Fprintf(&b, "✅ 止损新设为 %.2f\n", pos.Stop)
-	case pos.Stop > 0:
-		fmt.Fprintf(&b, "止损维持 %.2f（不主动放宽）\n", pos.Stop)
-	}
-	fmt.Fprintf(&b, "现价 %.2f，目标空间 %+.1f%%\n", adv.Price, (pos.Target/adv.Price-1)*100)
-	b.WriteString("下次 scan / 盘中检查按新目标执行；达到目标会按规则卖一半。")
-	return b.String(), nil
+	return SuggestTarget(*pos, f, s)
 }
 
 // SuggestTarget 根据日线与持仓成本/止损给出分档止盈建议。
@@ -207,7 +128,7 @@ func SuggestTarget(pos Position, f *Frame, s Settings) (TargetAdvice, error) {
 	adv := TargetAdvice{
 		Symbol: pos.Symbol, Name: pos.Name, AsOf: DateText(f.Dates[i]),
 		Price: round2(price), ATR: round2(atr), Entry: round2(entry),
-		Stop: round2(stop), Risk: round2(risk), CurrentTarget: round2(pos.Target), CurrentStop: round2(pos.Stop),
+		Stop: round2(stop), Risk: round2(risk), CurrentTarget: round2(pos.Target),
 		Primary: primary, Low: low, High: high,
 		UpsidePct:  round4(primary/price - 1),
 		RMultiple:  round2((primary - entry) / risk),
@@ -760,11 +681,6 @@ func targetReason(a TargetAdvice, t1, t2, t3 levelCluster) string {
 
 func targetWarning(a TargetAdvice, pos Position) string {
 	warnings := []string{}
-	if a.CurrentStop <= 0 {
-		warnings = append(warnings, fmt.Sprintf(
-			"当前未设置止损；建议先按技术止损 %.2f 设好止损，再谈止盈。没有止损的止盈计划风险不可控。",
-			a.Stop))
-	}
 	switch {
 	case a.RMultiple < 1.0:
 		warnings = append(warnings, fmt.Sprintf(
@@ -810,11 +726,7 @@ func targetWarning(a TargetAdvice, pos Position) string {
 func FormatTargetAdvice(a TargetAdvice) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "【止盈建议】%s(%s)\n", a.Name, a.Symbol)
-	stopText := "未设置"
-	if a.CurrentStop > 0 {
-		stopText = fmt.Sprintf("%.2f", a.CurrentStop)
-	}
-	fmt.Fprintf(&b, "现价 %.2f（%s）  成本 %.2f  止损 %s\n", a.Price, a.AsOf, a.Entry, stopText)
+	fmt.Fprintf(&b, "现价 %.2f（%s）  成本 %.2f  止损 %.2f\n", a.Price, a.AsOf, a.Entry, a.Stop)
 	fmt.Fprintf(&b, "ATR14 %.2f  每股风险 %.2f  主目标 %.2f（区间 %.2f–%.2f）\n",
 		a.ATR, a.Risk, a.Primary, a.Low, a.High)
 	fmt.Fprintf(&b, "上行空间 %.1f%%  约 %.2fR\n", a.UpsidePct*100, a.RMultiple)

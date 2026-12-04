@@ -29,15 +29,10 @@ func decodeEnvelope(t *testing.T, raw string) testEnvelope {
 
 func seedRecentCache(t *testing.T, dir, symbol string) *engine.Frame {
 	t.Helper()
-	return seedCacheBars(t, dir, symbol, 140)
-}
-
-func seedCacheBars(t *testing.T, dir, symbol string, bars int) *engine.Frame {
-	t.Helper()
 	f := engine.NewFrame(symbol)
 	now := engine.Now()
-	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, engine.ChinaLocation).AddDate(0, 0, -(bars - 1))
-	for i := 0; i < bars; i++ {
+	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, engine.ChinaLocation).AddDate(0, 0, -139)
+	for i := 0; i < 140; i++ {
 		closePrice := 10 + 0.02*float64(i) + 0.2*math.Sin(float64(i)/4)
 		open := closePrice - 0.02
 		high := closePrice + 0.1
@@ -222,59 +217,6 @@ func TestTargetAdviceBridge(t *testing.T) {
 	}
 
 	bad := decodeEnvelope(t, m.TargetAdvice("999999"))
-	if bad.OK {
-		t.Fatal("不存在的持仓应返回错误")
-	}
-}
-
-func TestAdoptTargetAdviceBridge(t *testing.T) {
-	dir := t.TempDir()
-	s := engine.DefaultSettings()
-	s.DataDir = dir
-	if err := engine.SaveSettings(s); err != nil {
-		t.Fatalf("SaveSettings: %v", err)
-	}
-	frame := seedCacheBars(t, dir, "002236", 260)
-
-	store, err := engine.OpenStore(dir)
-	if err != nil {
-		t.Fatalf("OpenStore: %v", err)
-	}
-	price := frame.Last("close")
-	if err := store.UpsertPosition(engine.Position{
-		Symbol: "002236", Name: "大华股份", Sector: "AI视觉", Qty: 500,
-		AvgCost: price * 0.95, EntryPrice: price * 0.95,
-		Stop: price * 0.9, Target: price * 1.5,
-		Strategy: "manual", OpenedOn: engine.DateText(frame.Dates[100]),
-		CostTotal: price * 0.95 * 500, LastPrice: price,
-	}); err != nil {
-		t.Fatalf("UpsertPosition: %v", err)
-	}
-
-	m, err := NewMobile(dir)
-	if err != nil {
-		t.Fatalf("NewMobile: %v", err)
-	}
-	env := decodeEnvelope(t, m.AdoptTargetAdvice("002236"))
-	if !env.OK {
-		t.Fatalf("AdoptTargetAdvice 失败: %s", env.Message)
-	}
-	if env.Message == "" {
-		t.Error("采用建议后应返回确认信息")
-	}
-
-	updated := engine.FindPosition(store.Positions(), "002236")
-	if updated == nil {
-		t.Fatal("采用后找不到持仓")
-	}
-	if updated.Target <= price {
-		t.Errorf("目标 %.2f 应高于现价 %.2f", updated.Target, price)
-	}
-	if updated.Stop < price*0.9-0.001 {
-		t.Errorf("止损被下调: %.2f", updated.Stop)
-	}
-
-	bad := decodeEnvelope(t, m.AdoptTargetAdvice("999999"))
 	if bad.OK {
 		t.Fatal("不存在的持仓应返回错误")
 	}

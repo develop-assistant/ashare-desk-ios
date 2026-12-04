@@ -384,7 +384,6 @@ struct TargetAdviceSheet: View {
     @State private var payload: TargetAdvicePayload?
     @State private var errorText: String?
     @State private var loading = true
-    @State private var showAdopt = false
 
     var body: some View {
         NavigationStack {
@@ -412,14 +411,6 @@ struct TargetAdviceSheet: View {
                 }
             }
             .task { load() }
-            .confirmationDialog("采用止盈建议？", isPresented: $showAdopt, titleVisibility: .visible) {
-                Button("写入目标价并上移止损") { adopt() }
-                Button("取消", role: .cancel) {}
-            } message: {
-                if let advice = payload?.advice {
-                    Text("目标价将改为 \(Fmt.price(advice.primary))，止损上移到 \(Fmt.price(previewStop(advice)))。目标价会参与扫描时的减半仓规则。")
-                }
-            }
         }
     }
 
@@ -455,7 +446,7 @@ struct TargetAdviceSheet: View {
             HStack(spacing: 8) {
                 MetricTile(label: "现价", value: Fmt.price(advice.price))
                 MetricTile(label: "成本", value: Fmt.price(advice.entry))
-                MetricTile(label: "止损", value: priceOrUnset(advice.currentStop))
+                MetricTile(label: "止损", value: Fmt.price(advice.stop))
                 MetricTile(label: "盈亏比", value: String(format: "%.2fR", advice.rMultiple))
             }
         }
@@ -510,44 +501,10 @@ struct TargetAdviceSheet: View {
             }
         }
 
-        SectionCard(title: "写入账本", subtitle: "需人工确认") {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("目标  \(priceOrUnset(advice.currentTarget)) → \(Fmt.price(advice.primary))")
-                    .font(.footnote.monospacedDigit())
-                Text("止损  \(priceOrUnset(advice.currentStop)) → \(Fmt.price(previewStop(advice)))")
-                    .font(.footnote.monospacedDigit())
-                Text("止损只上移、不放宽；目标价写入后会参与扫描时的减半仓规则。")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            Button("采用建议价") { showAdopt = true }
-                .buttonStyle(.borderedProminent)
-        }
-
-        Text("建议默认只读；只有点“采用建议价”并确认后才会写入账本，不构成投资建议。")
+        Text("只读建议，不自动改账本，也不构成投资建议。")
             .font(.caption2)
             .foregroundStyle(.tertiary)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func priceOrUnset(_ value: Double) -> String {
-        value > 0 ? Fmt.price(value) : "未设置"
-    }
-
-    // 采用时的止损：技术建议更高就上移，否则维持当前值，绝不下调。
-    private func previewStop(_ advice: TargetAdvice) -> Double {
-        let suggested = advice.stopSuggested
-        guard suggested > 0, suggested < advice.price else { return advice.currentStop }
-        return max(advice.currentStop, suggested)
-    }
-
-    private func adopt() {
-        guard payload != nil else { return }
-        model.adoptTargetAdvice(query: position.symbol) { result in
-            if case .success = result {
-                dismiss()
-            }
-        }
     }
 
     private func trancheColor(_ label: String) -> Color {

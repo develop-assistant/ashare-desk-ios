@@ -243,14 +243,12 @@ struct TargetAdvice: Codable {
     var stop: Double
     var risk: Double
     var currentTarget: Double
-    var currentStop: Double
     var primary: Double
     var low: Double
     var high: Double
     var upsidePct: Double
     var rMultiple: Double
     var resistance: Double
-    var stopSuggested: Double
     var tranches: [TargetTranche]?
     var reason: String
     var warning: String
