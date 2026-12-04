@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // DefaultWatchlist 首次安装时的自选池。之后完全以本地账本为准。
@@ -191,7 +192,25 @@ func LoadSettings(dir string) (Settings, error) {
 		return s, err
 	}
 	if err := json.Unmarshal(raw, &s); err != nil {
-		return DefaultSettings(), err
+		// 设置损坏时先尝试备份，再退回默认值；不要因为一份坏 JSON 让 App 起不来。
+		corrupt := settingsPath(dir) + ".corrupt-" + time.Now().Format("20060102-150405")
+		if bak, berr := os.ReadFile(settingsPath(dir) + ".bak"); berr == nil {
+			var restored Settings
+			if json.Unmarshal(bak, &restored) == nil {
+				// 先把坏文件挪走，避免 SaveSettings 又把坏内容备份覆盖掉好备份。
+				_ = os.Rename(settingsPath(dir), corrupt)
+				restored.DataDir = dir
+				restored.normalize()
+				_ = SaveSettings(restored)
+				return restored, nil
+			}
+		}
+		_ = os.Rename(settingsPath(dir), corrupt)
+		s = DefaultSettings()
+		s.DataDir = dir
+		s.normalize()
+		_ = writeJSONAtomicFast(settingsPath(dir), s)
+		return s, nil
 	}
 	s.DataDir = dir
 	s.normalize()

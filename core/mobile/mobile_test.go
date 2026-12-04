@@ -221,3 +221,68 @@ func TestTargetAdviceBridge(t *testing.T) {
 		t.Fatal("不存在的持仓应返回错误")
 	}
 }
+
+func TestBackupUndoAndUpdatePositionBridge(t *testing.T) {
+	dir := t.TempDir()
+	m, err := NewMobile(dir)
+	if err != nil {
+		t.Fatalf("NewMobile: %v", err)
+	}
+	if env := decodeEnvelope(t, m.RecordText("买了 002236 100股 10 止损 9.5", true)); !env.OK {
+		t.Fatalf("RecordText: %s", env.Message)
+	}
+	if env := decodeEnvelope(t, m.UpdatePosition("002236", 200, 9.5, 10, 9.0, 12.0)); !env.OK {
+		t.Fatalf("UpdatePosition: %s", env.Message)
+	}
+
+	exported := decodeEnvelope(t, m.ExportBackup())
+	if !exported.OK {
+		t.Fatalf("ExportBackup: %s", exported.Message)
+	}
+	var text string
+	if err := json.Unmarshal(exported.Data, &text); err != nil {
+		t.Fatalf("decode backup text: %v", err)
+	}
+	if !strings.Contains(text, "ashare-desk-backup") {
+		t.Fatalf("导出内容异常: %s", text)
+	}
+
+	if env := decodeEnvelope(t, m.UndoLast()); !env.OK {
+		t.Fatalf("UndoLast: %s", env.Message)
+	}
+	state := decodeEnvelope(t, m.LoadState())
+	var desk engine.DeskState
+	if err := json.Unmarshal(state.Data, &desk); err != nil {
+		t.Fatal(err)
+	}
+	pos, ok := deskPosition(desk.Positions, "002236")
+	if !ok || pos.Qty != 100 {
+		t.Errorf("撤销持仓修正后 qty=%d want 100", pos.Qty)
+	}
+
+	other := t.TempDir()
+	m2, err := NewMobile(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env := decodeEnvelope(t, m2.ImportBackup(text)); !env.OK {
+		t.Fatalf("ImportBackup: %s", env.Message)
+	}
+	state = decodeEnvelope(t, m2.LoadState())
+	if err := json.Unmarshal(state.Data, &desk); err != nil {
+		t.Fatal(err)
+	}
+	pos, ok = deskPosition(desk.Positions, "002236")
+	if !ok || pos.Qty != 200 {
+		t.Errorf("导入后 qty=%d want 200", pos.Qty)
+	}
+}
+
+func deskPosition(items []engine.Position, symbol string) (engine.Position, bool) {
+	for _, item := range items {
+		if item.Symbol == symbol {
+			return item, true
+		}
+	}
+	return engine.Position{}, false
+}

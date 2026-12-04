@@ -65,7 +65,7 @@ func readEventCache(s Settings, symbol string) ([]EventRisk, bool) {
 }
 
 func writeEventCache(s Settings, symbol string, events []EventRisk) {
-	_ = writeJSONAtomic(eventCachePath(s, symbol), eventCache{
+	_ = writeJSONAtomicFast(eventCachePath(s, symbol), eventCache{
 		Date: Now().Format("2006-01-02"), Events: events,
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -269,6 +270,66 @@ func (d *Desk) SetStop(query string, price float64) (string, error) {
 	return SetStop(d.store, s, query, price)
 }
 
+// UndoLast 恢复最近一次成交或持仓修正前的账本快照。
+func (d *Desk) UndoLast() (string, error) {
+	status, err := d.store.RestoreUndo()
+	if err != nil {
+		return "", err
+	}
+	d.mu.Lock()
+	d.watchlist = append([]Watch(nil), d.store.Watchlist()...)
+	d.mu.Unlock()
+	label := status.Label
+	if label == "" {
+		label = "上一次操作"
+	}
+	return fmt.Sprintf("已撤销%s，账本恢复到操作前。", label), nil
+}
+
+// UpdatePosition 直接修正持仓字段，用于录入错误。不会自动改可用资金。
+func (d *Desk) UpdatePosition(symbol string, qty int, avgCost, entryPrice, stop, target float64) (string, error) {
+	query := strings.TrimSpace(symbol)
+	if query == "" {
+		return "", fmt.Errorf("股票代码不能为空")
+	}
+	pos, ok := d.store.Position(query)
+	if !ok {
+		return "", fmt.Errorf("账上没有 %s 的持仓", query)
+	}
+	if qty < 0 {
+		return "", fmt.Errorf("股数不能为负")
+	}
+	if qty > 0 && avgCost <= 0 {
+		return "", fmt.Errorf("持仓成本必须大于 0")
+	}
+	if stop < 0 || target < 0 {
+		return "", fmt.Errorf("止损和目标价不能为负")
+	}
+	if err := d.store.SaveUndo("持仓修正前", 0); err != nil {
+		return "", err
+	}
+	if qty == 0 {
+		if err := d.store.RemovePosition(pos.Symbol); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("已删除 %s(%s) 的持仓。可用资金未变，需要时请到设置里校准。", pos.Name, pos.Symbol), nil
+	}
+	if entryPrice <= 0 {
+		entryPrice = avgCost
+	}
+	pos.Qty = qty
+	pos.AvgCost = round2(avgCost)
+	pos.EntryPrice = round2(entryPrice)
+	pos.Stop = round2(stop)
+	pos.Target = round2(target)
+	pos.CostTotal = round2(avgCost * float64(qty))
+	if err := d.store.UpsertPosition(pos); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("已修正 %s(%s)：%d 股，成本 %.2f，止损 %.2f，目标 %.2f。可用资金未变。",
+		pos.Name, pos.Symbol, pos.Qty, pos.AvgCost, pos.Stop, pos.Target), nil
+}
+
 // StopAdvice 返回一只持仓的止损建议。
 func (d *Desk) StopAdvice(query string) (StopAdvice, string, error) {
 	s := d.Settings()
@@ -325,6 +386,8 @@ type DeskState struct {
 	PlanText  string         `json:"plan_text"`
 	Status    StatusSnapshot `json:"status"`
 	Review    ReviewSummary  `json:"review"`
+	Recovery  string         `json:"recovery,omitempty"`
+	Undo      UndoStatus     `json:"undo"`
 }
 
 // LoadState 返回首屏数据，不联网。
@@ -347,6 +410,7 @@ func (d *Desk) LoadState() DeskState {
 		Account: d.store.Account(s.Capital), Trades: d.store.Trades(50),
 		Pending: d.store.PendingOrders(), Plan: plan, PlanText: planText,
 		Status: status, Review: BuildReview(d.store, s),
+		Recovery: d.store.TakeRecovery(), Undo: d.store.UndoStatus(),
 	}
 }
 

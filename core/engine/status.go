@@ -136,8 +136,12 @@ func BuildStatus(store *Store, s Settings) StatusSnapshot {
 		if pos.Stop > 0 {
 			stopText = fmt.Sprintf("%.2f", pos.Stop)
 		}
-		line := fmt.Sprintf("- %s(%s) %d股 现价 %.2f 成本 %.2f 浮盈 %+.1f%% 止损 %s",
-			pos.Name, pos.Symbol, pos.Qty, price, pos.AvgCost, pnl*100, stopText)
+		quoteNote := ""
+		if pos.QuoteTime != "" {
+			quoteNote = "（" + pos.QuoteTime + "）"
+		}
+		line := fmt.Sprintf("- %s(%s) %d股 现价 %.2f%s 成本 %.2f 浮盈 %+.1f%% 止损 %s",
+			pos.Name, pos.Symbol, pos.Qty, price, quoteNote, pos.AvgCost, pnl*100, stopText)
 		if pos.Stop > 0 && price > 0 {
 			line += fmt.Sprintf("（距现价 %.1f%%）", (price-pos.Stop)/price*100)
 		}

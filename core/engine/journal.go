@@ -247,6 +247,7 @@ func recordBuy(store *Store, s Settings, watchlist []Watch, m []string, today st
 	}
 
 	account.Cash -= need
+	_ = store.SaveUndo("买入前", 0)
 	_ = store.SaveAccount(account)
 	_ = store.UpsertPosition(Position{
 		Symbol: w.Symbol, Name: w.Name, Sector: w.Sector, Qty: qty,
@@ -257,7 +258,8 @@ func recordBuy(store *Store, s Settings, watchlist []Watch, m []string, today st
 	if force {
 		note = "强制手工买入"
 	}
-	store.AddTrade(today, w.Symbol, w.Name, "BUY", price, qty, round2(fee), nil, strategy, note)
+	trade := store.AddTrade(today, w.Symbol, w.Name, "BUY", price, qty, round2(fee), nil, strategy, note)
+	_ = store.SetUndoTradeID(trade.ID)
 	hint := ""
 	if stopText == "" {
 		hint = " 没写止损，已按 -5% 占位，请改成计划里的止损。"
@@ -300,6 +302,7 @@ func recordSell(store *Store, s Settings, watchlist []Watch, m []string, today s
 	pnl := proceeds - basis
 	account := store.Account(s.Capital)
 	account.Cash += proceeds
+	_ = store.SaveUndo("卖出前", 0)
 	_ = store.SaveAccount(account)
 
 	pos.Qty -= qty
@@ -315,6 +318,7 @@ func recordSell(store *Store, s Settings, watchlist []Watch, m []string, today s
 	} else {
 		_ = store.RemovePosition(w.Symbol)
 	}
-	store.AddTrade(today, w.Symbol, w.Name, "SELL", price, qty, round2(fee), floatPtr(round2(pnl)), pos.Strategy, "手工卖出")
+	trade := store.AddTrade(today, w.Symbol, w.Name, "SELL", price, qty, round2(fee), floatPtr(round2(pnl)), pos.Strategy, "手工卖出")
+	_ = store.SetUndoTradeID(trade.ID)
 	return true, fmt.Sprintf("记下卖出 %s %d股 @ %.2f，盈亏 ¥%.0f。%s", w.Name, qty, price, pnl, extra)
 }

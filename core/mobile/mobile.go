@@ -144,6 +144,28 @@ func (m *Mobile) RecordText(text string, force bool) string {
 	return messageJSON(message, nil)
 }
 
+// UndoLast 撤销最近一次成交或持仓修正。
+func (m *Mobile) UndoLast() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	message, err := m.desk.UndoLast()
+	if err != nil {
+		return errJSON(err)
+	}
+	return messageJSON(message, nil)
+}
+
+// UpdatePosition 直接修正持仓字段，用于录入错误。不会自动改可用资金。
+func (m *Mobile) UpdatePosition(symbol string, qty int, avgCost, entryPrice, stop, target float64) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	message, err := m.desk.UpdatePosition(symbol, qty, avgCost, entryPrice, stop, target)
+	if err != nil {
+		return errJSON(err)
+	}
+	return messageJSON(message, nil)
+}
+
 // SetStop 人工上移止损。price<=0 时按技术建议价自动上移（仍只允许上移）。
 func (m *Mobile) SetStop(query string, price float64) string {
 	m.mu.Lock()
@@ -363,6 +385,28 @@ func (m *Mobile) DataDirectory() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return okJSON(map[string]any{"path": m.desk.Settings().DataDir})
+}
+
+// ExportBackup 返回完整账本备份 JSON，Swift 端写成文件后分享。
+func (m *Mobile) ExportBackup() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	text, err := m.desk.ExportBackup()
+	if err != nil {
+		return errJSON(err)
+	}
+	return okJSON(text)
+}
+
+// ImportBackup 用备份整体替换当前账本和设置。
+func (m *Mobile) ImportBackup(text string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	message, err := m.desk.ImportBackup(text)
+	if err != nil {
+		return errJSON(err)
+	}
+	return messageJSON(message, nil)
 }
 
 func splitSymbols(csv string) []string {

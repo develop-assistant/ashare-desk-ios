@@ -27,9 +27,13 @@ final class AppModel: ObservableObject {
     @Published var screenText = ""
     @Published var notificationsEnabled = false
     @Published var startupError: String?
+    @Published var exportURL: URL?
 
     private var pollTimer: Timer?
     private var toastWorkItem: DispatchWorkItem?
+    private var didInitialLoad = false
+    private var shownRecovery = false
+    private var lastAutoRefresh = Date.distantPast
 
     init() {
         var error: NSError?
@@ -55,7 +59,15 @@ final class AppModel: ObservableObject {
                 do {
                     let next: DeskState = try Bridge.decode(raw, as: DeskState.self)
                     self.state = next
+                    if let note = next.recovery, !note.isEmpty, !self.shownRecovery {
+                        self.shownRecovery = true
+                        self.banner = AppAlert(title: "账本已恢复", message: note)
+                    }
                     self.configureNotifications()
+                    if !self.didInitialLoad {
+                        self.didInitialLoad = true
+                        self.autoRefreshIfNeeded()
+                    }
                 } catch {
                     self.present(error)
                 }
@@ -84,6 +96,15 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+    }
+
+    // 回到前台或首次加载后自动刷新一次，避免一整天都在看昨天的收盘价。
+    func autoRefreshIfNeeded() {
+        guard bridge != nil, didInitialLoad else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastAutoRefresh) > 45 else { return }
+        lastAutoRefresh = now
+        refreshQuotes(showProgress: false)
     }
 
     // MARK: - 计划与交易
@@ -121,6 +142,82 @@ final class AppModel: ObservableObject {
                 do {
                     let message = try Bridge.message(raw)
                     self.toast(message)
+                    self.reload(showProgress: false)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func undoLast() {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.undoLast()
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    self.toast(try Bridge.message(raw))
+                    self.reload(showProgress: false)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func updatePosition(symbol: String, qty: Int, avgCost: Double, entryPrice: Double,
+                        stop: Double, target: Double) {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.updatePosition(symbol, qty: qty, avgCost: avgCost,
+                                            entryPrice: entryPrice, stop: stop, target: target)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    self.toast(try Bridge.message(raw))
+                    self.reload(showProgress: false)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func exportBackup() {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.exportBackup()
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    let text = try Bridge.decode(raw, as: String.self)
+                    let formatter = DateFormatter()
+                    formatter.locale = Locale(identifier: "en_US_POSIX")
+                    formatter.dateFormat = "yyyyMMdd-HHmm"
+                    let name = "ASDesk-backup-\(formatter.string(from: Date())).json"
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                    try text.write(to: url, atomically: true, encoding: .utf8)
+                    self.exportURL = url
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func importBackup(_ text: String) {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.importBackup(text)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    self.toast(try Bridge.message(raw))
                     self.reload(showProgress: false)
                 } catch {
                     self.present(error)
@@ -319,6 +416,10 @@ final class AppModel: ObservableObject {
                     }
                     if showProgress && result.skipped {
                         self.toast(result.reason)
+                    }
+                    // 盘中轮询会顺手把现价写回持仓；有行情时刷新账本，持仓页才会跟着动。
+                    if let quotes = result.quotes, !quotes.isEmpty {
+                        self.reload(showProgress: false)
                     }
                 } catch {
                     if showProgress { self.present(error) }

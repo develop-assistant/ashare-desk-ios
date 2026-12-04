@@ -86,11 +86,27 @@ struct Position: Codable, Identifiable {
     var halfTaken: Bool
     var costTotal: Double
     var lastPrice: Double
+    var quoteTime: String?
     var id: String { symbol }
 
     var effectivePrice: Double { lastPrice > 0 ? lastPrice : (avgCost > 0 ? avgCost : entryPrice) }
     var pnlPct: Double { avgCost > 0 ? effectivePrice / avgCost - 1 : 0 }
     var marketValue: Double { effectivePrice * Double(qty) }
+    var quoteLabel: String {
+        guard let quoteTime, !quoteTime.isEmpty else { return "行情未刷新" }
+        return "行情 \(quoteTime)"
+    }
+    var quoteIsToday: Bool {
+        guard let quoteTime, !quoteTime.isEmpty else { return false }
+        return quoteTime.hasPrefix(Fmt.today)
+    }
+}
+
+struct UndoStatus: Codable {
+    var available: Bool
+    var label: String
+    var tradeId: Int
+    var at: String
 }
 
 struct Trade: Codable, Identifiable {
@@ -339,6 +355,8 @@ struct DeskState: Codable {
     var planText: String
     var status: StatusSnapshot
     var review: ReviewSummary
+    var recovery: String?
+    var undo: UndoStatus?
 }
 
 struct QualityFlag: Codable {

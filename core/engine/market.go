@@ -61,7 +61,7 @@ func saveCache(settings Settings, f *Frame) {
 	}
 	clean := f.Clone()
 	clean.Ind = map[string][]float64{}
-	if err := writeJSONAtomic(cachePath(settings, f.Symbol), cacheFile{
+	if err := writeJSONAtomicFast(cachePath(settings, f.Symbol), cacheFile{
 		Symbol: f.Symbol, FetchedAt: Now(), Frame: clean,
 	}); err != nil {
 		_ = err
@@ -678,22 +678,54 @@ func applyQuotesToPositions(store *Store, quotes map[string]Quote) int {
 	if store == nil || len(quotes) == 0 {
 		return 0
 	}
+	return store.ApplyQuotePrices(quotes)
+}
+
+// ApplyQuotePrices 批量把实时价写回持仓，只落盘一次，避免每只股票都重写账本。
+func (s *Store) ApplyQuotePrices(quotes map[string]Quote) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	updated := 0
-	for _, pos := range store.Positions() {
+	for i := range s.state.Positions {
+		pos := &s.state.Positions[i]
 		q, ok := quotes[pos.Symbol]
 		if !ok || q.Price <= 0 || !Valid(q.Price) {
 			continue
 		}
-		if pos.LastPrice == q.Price {
+		stamp := quoteStamp(q)
+		if pos.LastPrice == q.Price && (stamp == "" || pos.QuoteTime == stamp) {
 			continue
 		}
 		pos.LastPrice = q.Price
-		if err := store.UpsertPosition(pos); err != nil {
-			continue
+		if stamp != "" {
+			pos.QuoteTime = stamp
 		}
 		updated++
 	}
+	if updated > 0 {
+		_ = s.saveLocked()
+	}
 	return updated
+}
+
+// quoteStamp 把腾讯/新浪的行情时间统一成 “2006-01-02 15:04”。
+// 拿不到可识别时间时保留原值，界面会原样显示。
+func quoteStamp(q Quote) string {
+	raw := strings.TrimSpace(q.Time)
+	if raw == "" {
+		return ""
+	}
+	if len(raw) == 14 {
+		if t, err := time.ParseInLocation("20060102150405", raw, time.Local); err == nil {
+			return t.Format("2006-01-02 15:04")
+		}
+	}
+	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04"} {
+		if t, err := time.ParseInLocation(layout, raw, time.Local); err == nil {
+			return t.Format("2006-01-02 15:04")
+		}
+	}
+	return raw
 }
 
 // FetchQuotes 实时行情：腾讯优先，新浪回退。

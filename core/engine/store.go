@@ -2,10 +2,12 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 )
 
 // State 是 iOS 本地账本的全部持久化内容。JSON 文件放在 App 的 Documents 目录，
@@ -27,15 +29,20 @@ type State struct {
 
 // Store 单写者账本。所有修改先改内存再原子写盘，避免 App 被杀时留下半截 JSON。
 type Store struct {
-	mu    sync.Mutex
-	dir   string
-	path  string
-	state State
+	mu       sync.Mutex
+	dir      string
+	path     string
+	state    State
+	recovery string
 }
 
 func statePath(dir string) string { return filepath.Join(dir, "state.json") }
 
+func undoPath(dir string) string { return filepath.Join(dir, "state.undo.json") }
+
 // OpenStore 读取账本；不存在时创建空账本。
+// 文件损坏时先尝试 .bak，仍失败则把坏文件改名保留并新建空账本，
+// 避免一份坏 JSON 让整个 App 永远打不开。
 func OpenStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
@@ -55,10 +62,148 @@ func OpenStore(dir string) (*Store, error) {
 		return st, nil
 	}
 	if err := json.Unmarshal(raw, &st.state); err != nil {
-		return nil, err
+		st.recoverLocked(err)
+		return st, nil
 	}
 	st.state.normalize()
 	return st, nil
+}
+
+// recoverLocked 处理损坏的 state.json：优先用 .bak，其次新建空账本。
+// 坏文件不会被删除，而是改名为 state.json.corrupt-时间戳，方便事后排查。
+func (s *Store) recoverLocked(cause error) {
+	corrupt := s.path + ".corrupt-" + time.Now().Format("20060102-150405")
+	moved := false
+	if err := os.Rename(s.path, corrupt); err == nil {
+		moved = true
+	}
+	// 账本都损坏了，之前的撤销快照也不再可信。
+	_ = os.Remove(undoPath(s.dir))
+	if bak, err := os.ReadFile(s.path + ".bak"); err == nil {
+		var restored State
+		if err := json.Unmarshal(bak, &restored); err == nil {
+			restored.normalize()
+			s.state = restored
+			_ = s.saveLocked()
+			if moved {
+				s.recovery = fmt.Sprintf("账本文件损坏，已从备份恢复。损坏文件保留为 %s。", filepath.Base(corrupt))
+			} else {
+				s.recovery = "账本文件损坏，已从备份恢复。"
+			}
+			return
+		}
+	}
+	// 没有可用备份：清掉无效 .bak，避免下次启动反复尝试同一份坏备份。
+	_ = os.Remove(s.path + ".bak")
+	s.state = emptyState()
+	capital := DefaultSettings().Capital
+	s.state.Account = Account{Cash: capital, PeakEquity: capital, LastEquity: capital}
+	_ = s.saveLocked()
+	if moved {
+		s.recovery = fmt.Sprintf("账本文件损坏且没有可用备份，已新建空账本。损坏文件保留为 %s，可到“文件”App 里找回。", filepath.Base(corrupt))
+	} else {
+		s.recovery = fmt.Sprintf("账本文件损坏且没有可用备份，已新建空账本（%v）。", cause)
+	}
+}
+
+// TakeRecovery 返回并清空一次性的恢复提示，供首屏提醒用户。
+func (s *Store) TakeRecovery() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	note := s.recovery
+	s.recovery = ""
+	return note
+}
+
+// ReplaceState 用导入的账本整体替换当前状态。
+func (s *Store) ReplaceState(next State) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next.normalize()
+	s.state = next
+	if err := s.saveLocked(); err != nil {
+		return err
+	}
+	// 导入后旧账本的撤销快照已无意义，清掉避免误撤销到导入前的状态。
+	_ = os.Remove(undoPath(s.dir))
+	return nil
+}
+
+// UndoStatus 描述最近一次可撤销的账本操作。
+type UndoStatus struct {
+	Available bool   `json:"available"`
+	Label     string `json:"label"`
+	TradeID   int    `json:"trade_id"`
+	At        string `json:"at"`
+}
+
+type undoRecord struct {
+	Label   string `json:"label"`
+	At      string `json:"at"`
+	TradeID int    `json:"trade_id,omitempty"`
+	State   State  `json:"state"`
+}
+
+// SaveUndo 在修改账本前保存一份完整快照。只保留最近一次操作。
+func (s *Store) SaveUndo(label string, tradeID int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return writeJSONAtomicFast(undoPath(s.dir), undoRecord{
+		Label: label, At: NowText(), TradeID: tradeID, State: s.state,
+	})
+}
+
+// SetUndoTradeID 在成交写入后补上成交编号，便于 UI 只对最新一笔显示撤销。
+func (s *Store) SetUndoTradeID(id int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.readUndoLocked()
+	if !ok {
+		return fmt.Errorf("没有可撤销的操作")
+	}
+	rec.TradeID = id
+	return writeJSONAtomicFast(undoPath(s.dir), rec)
+}
+
+// UndoStatus 读取撤销文件；不存在时返回不可用。
+func (s *Store) UndoStatus() UndoStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.readUndoLocked()
+	if !ok {
+		return UndoStatus{}
+	}
+	return UndoStatus{Available: true, Label: rec.Label, TradeID: rec.TradeID, At: rec.At}
+}
+
+// RestoreUndo 恢复最近一次快照并删除撤销文件。
+func (s *Store) RestoreUndo() (UndoStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.readUndoLocked()
+	if !ok {
+		return UndoStatus{}, fmt.Errorf("没有可撤销的操作")
+	}
+	rec.State.normalize()
+	s.state = rec.State
+	if err := s.saveLocked(); err != nil {
+		return UndoStatus{}, err
+	}
+	// 撤销后让 .bak 与恢复后的状态一致，避免下次损坏时又回到被撤销的那一版。
+	_ = copyFileAtomic(s.path, s.path+".bak")
+	_ = os.Remove(undoPath(s.dir))
+	return UndoStatus{Available: true, Label: rec.Label, TradeID: rec.TradeID, At: rec.At}, nil
+}
+
+func (s *Store) readUndoLocked() (undoRecord, bool) {
+	var rec undoRecord
+	if err := readJSON(undoPath(s.dir), &rec); err != nil {
+		return undoRecord{}, false
+	}
+	if rec.Label == "" {
+		return undoRecord{}, false
+	}
+	return rec, true
 }
 
 func emptyState() State {

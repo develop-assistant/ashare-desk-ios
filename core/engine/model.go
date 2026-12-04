@@ -64,6 +64,7 @@ type Position struct {
 	HalfTaken  bool    `json:"half_taken"`
 	CostTotal  float64 `json:"cost_total"`
 	LastPrice  float64 `json:"last_price"`
+	QuoteTime  string  `json:"quote_time,omitempty"`
 }
 
 // Account 账户现金与权益。

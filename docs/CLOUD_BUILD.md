@@ -232,7 +232,7 @@ iOS 16+ 第一次安装后可能需要：
 
 - 使用**同一个 Bundle ID**，通常可以覆盖安装并保留 Documents 数据；
 - 如果 Sideloadly 提示先卸载，卸载会删除 App 数据；
-- 续签前建议先在系统“文件”App 里备份 `ASDeskData`。
+- 续签前建议先在 App 的“设置 → 备份与恢复”里导出一份账本 JSON，再在系统“文件”App 里备份 `ASDeskData` 目录。
 
 App 已开启文件共享：
 

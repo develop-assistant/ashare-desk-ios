@@ -1,11 +1,14 @@
 import SwiftUI
+import UIKit
 
 struct BookView: View {
     @EnvironmentObject private var model: AppModel
     @State private var showRecord = false
     @State private var stopPosition: Position?
     @State private var targetPosition: Position?
+    @State private var editPosition: Position?
     @State private var pendingToCancel: PendingOrder?
+    @State private var showUndo = false
 
     private var positions: [Position] { model.state?.positions ?? [] }
     private var pending: [PendingOrder] { model.state?.pending ?? [] }
@@ -48,6 +51,10 @@ struct BookView: View {
             }
             .sheet(item: $targetPosition) { position in
                 TargetAdviceSheet(position: position)
+                    .environmentObject(model)
+            }
+            .sheet(item: $editPosition) { position in
+                PositionEditSheet(position: position)
                     .environmentObject(model)
             }
             .confirmationDialog("撤销本地挂单？",
@@ -93,7 +100,8 @@ struct BookView: View {
                     PositionCard(position: position,
                                  advice: { model.advice(query: position.symbol) },
                                  targetAdvice: { targetPosition = position },
-                                 editStop: { stopPosition = position })
+                                 editStop: { stopPosition = position },
+                                 edit: { editPosition = position })
                     if position.id != positions.last?.id { Divider() }
                 }
             }
@@ -120,6 +128,22 @@ struct BookView: View {
 
     private var tradeSection: some View {
         SectionCard(title: "最近成交", subtitle: "\(trades.count) 条") {
+            if let undo = model.state?.undo, undo.available {
+                Button(role: .destructive) {
+                    showUndo = true
+                } label: {
+                    Label("撤销上一笔：\(undo.label)", systemImage: "arrow.uturn.backward")
+                        .font(.footnote)
+                }
+                .confirmationDialog("撤销最近一次操作？",
+                                    isPresented: $showUndo,
+                                    titleVisibility: .visible) {
+                    Button("确认撤销", role: .destructive) { model.undoLast() }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("会把账本恢复到那笔成交或持仓修正之前。之后做的其他改动也会一起回退。")
+                }
+            }
             if trades.isEmpty {
                 Text("还没有成交记录。用右上角按钮把真实成交记进来，复盘才有意义。")
                     .font(.footnote)
@@ -139,6 +163,7 @@ private struct PositionCard: View {
     let advice: () -> Void
     let targetAdvice: () -> Void
     let editStop: () -> Void
+    let edit: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -162,6 +187,15 @@ private struct PositionCard: View {
                 value("策略", engineStrategy(position.strategy))
                 value("持有", "\(daysHeld) 天")
             }
+            HStack(spacing: 5) {
+                Image(systemName: "clock")
+                Text(position.quoteLabel)
+                if !position.quoteIsToday && position.lastPrice > 0 {
+                    Text("· 非今日")
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(position.quoteIsToday ? Color.secondary : Theme.gold)
             if position.stop > 0 && position.effectivePrice > 0 {
                 ProgressView(value: min(max(position.effectivePrice / position.stop - 1, 0), 1))
                     .tint(position.effectivePrice <= position.stop ? Theme.down : Theme.accent)
@@ -180,6 +214,17 @@ private struct PositionCard: View {
                 if position.halfTaken {
                     Pill(text: "已减半", color: Theme.gold)
                 }
+                Menu {
+                    Button {
+                        edit()
+                    } label: {
+                        Label("修正持仓", systemImage: "square.and.pencil")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.body)
+                }
+                .accessibilityLabel("更多操作")
             }
         }
         .padding(.vertical, 5)
@@ -372,6 +417,77 @@ struct StopEditSheet: View {
                     }
                 }
             }
+        }
+    }
+}
+
+struct PositionEditSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let position: Position
+
+    @State private var qty = ""
+    @State private var avgCost = ""
+    @State private var entryPrice = ""
+    @State private var stop = ""
+    @State private var target = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("持仓") {
+                    LabeledContent("股票", value: "\(position.name) \(position.symbol)")
+                    row("股数", text: $qty, keyboard: .numberPad)
+                    row("成本", text: $avgCost)
+                    row("入场价", text: $entryPrice)
+                    row("止损", text: $stop)
+                    row("目标", text: $target)
+                }
+                Section {
+                    Text("只修正账本字段，不会自动改可用资金。改完请到设置里校准现金。股数填 0 会删除这只持仓。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("修正持仓")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        model.updatePosition(
+                            symbol: position.symbol,
+                            qty: Int(qty) ?? position.qty,
+                            avgCost: Double(avgCost) ?? position.avgCost,
+                            entryPrice: Double(entryPrice) ?? position.entryPrice,
+                            stop: Double(stop) ?? position.stop,
+                            target: Double(target) ?? position.target
+                        )
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                qty = "\(position.qty)"
+                avgCost = String(format: "%.2f", position.avgCost)
+                entryPrice = String(format: "%.2f", position.entryPrice)
+                stop = String(format: "%.2f", position.stop)
+                target = String(format: "%.2f", position.target)
+            }
+        }
+    }
+
+    private func row(_ label: String, text: Binding<String>,
+                     keyboard: UIKeyboardType = .decimalPad) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            TextField("", text: text)
+                .keyboardType(keyboard)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
         }
     }
 }

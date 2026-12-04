@@ -42,7 +42,18 @@ func boolPtr(v bool) *bool { return &v }
 
 func floatPtr(v float64) *float64 { return &v }
 
+// writeJSONAtomic 原子写盘，并在覆盖前保留上一份文件为 .bak。
+// 账本和设置用它；行情缓存用 writeJSONAtomicFast，避免缓存也生成备份。
 func writeJSONAtomic(path string, value any) error {
+	return writeJSONAtomicOpt(path, value, true)
+}
+
+// writeJSONAtomicFast 原子写盘但不保留备份，适合可重新拉取的缓存。
+func writeJSONAtomicFast(path string, value any) error {
+	return writeJSONAtomicOpt(path, value, false)
+}
+
+func writeJSONAtomicOpt(path string, value any, backup bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -69,6 +80,10 @@ func writeJSONAtomic(path string, value any) error {
 		_ = os.Remove(tmp)
 		return err
 	}
+	// 先留下上一份完整文件，再替换。备份失败不阻断主流程。
+	if backup {
+		_ = copyFileAtomic(path, path+".bak")
+	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return err
@@ -79,6 +94,18 @@ func writeJSONAtomic(path string, value any) error {
 		_ = dir.Close()
 	}
 	return nil
+}
+
+func copyFileAtomic(src, dst string) error {
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
 }
 
 func readJSON(path string, target any) error {

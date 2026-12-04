@@ -1,10 +1,14 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var draft = SettingsDraft()
     @State private var showReset = false
+    @State private var showImporter = false
+    @State private var showImportConfirm = false
+    @State private var pendingImport: String?
 
     var body: some View {
         NavigationStack {
@@ -113,6 +117,34 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Button {
+                        model.exportBackup()
+                    } label: {
+                        Label("导出账本备份", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        showImporter = true
+                    } label: {
+                        Label("导入账本备份", systemImage: "square.and.arrow.down")
+                    }
+                    .confirmationDialog("导入会覆盖当前账本", isPresented: $showImportConfirm, titleVisibility: .visible) {
+                        Button("确认导入", role: .destructive) {
+                            if let text = pendingImport {
+                                model.importBackup(text)
+                            }
+                            pendingImport = nil
+                        }
+                        Button("取消", role: .cancel) { pendingImport = nil }
+                    } message: {
+                        Text("当前持仓、成交、计划和挂单会被备份文件替换。建议先导出当前账本。")
+                    }
+                } header: {
+                    Text("备份与恢复")
+                } footer: {
+                    Text("导出为单个 JSON 文件，包含持仓、成交、计划、挂单、权益和设置（不含 DeepSeek Key）。导入会覆盖当前账本，建议先导出一份。免费签名到期重装前，请务必先导出。")
+                }
+
+                Section {
                     Button("清空账本并恢复默认自选", role: .destructive) {
                         showReset = true
                     }
@@ -148,6 +180,29 @@ struct SettingsView: View {
                 Button("取消", role: .cancel) {}
             } message: {
                 Text("持仓、成交、计划、挂单和权益曲线都会删除，不能恢复。")
+            }
+            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
+                switch result {
+                case .success(let url):
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    do {
+                        pendingImport = try String(contentsOf: url, encoding: .utf8)
+                        showImportConfirm = true
+                    } catch {
+                        model.presentMessage("读取备份失败：\(error.localizedDescription)")
+                    }
+                case .failure(let error):
+                    model.presentMessage("选择备份失败：\(error.localizedDescription)")
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { model.exportURL != nil },
+                set: { if !$0 { model.exportURL = nil } }
+            )) {
+                if let url = model.exportURL {
+                    ShareSheet(items: [url])
+                }
             }
         }
     }
@@ -344,8 +399,11 @@ struct DataNotesView: View {
                     .foregroundStyle(.secondary)
             }
             Section("备份") {
-                Text("可以在系统“文件”App 的“我的 iPhone / ASDesk”里复制整个数据目录。恢复时先退出 App，再覆盖文件。")
+                Text("设置页可以直接“导出账本备份”，得到一个 JSON 文件，可存到“文件”或 iCloud。导入会覆盖当前账本。")
                     .font(.footnote)
+                Text("也可以退出 App 后，在系统“文件”App 的“我的 iPhone / ASDesk”里复制整个数据目录。state.json.bak 是上一次写盘前的自动备份。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
         .navigationTitle("数据说明")
@@ -357,4 +415,14 @@ struct DataNotesView: View {
             Text(text).font(.footnote).foregroundStyle(.secondary)
         }
     }
+}
+
+private struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

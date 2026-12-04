@@ -53,6 +53,7 @@ struct RootView: View {
                     model.reload(showProgress: false)
                 }
                 model.startPolling()
+                model.autoRefreshIfNeeded()
             case .background, .inactive:
                 model.stopPolling()
             @unknown default:
@@ -60,9 +61,6 @@ struct RootView: View {
             }
         }
         .task {
-            if model.state == nil {
-                model.reload(showProgress: false)
-            }
             model.startPolling()
         }
     }

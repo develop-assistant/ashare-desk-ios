@@ -181,7 +181,10 @@ https://hq.sinajs.cn/list=sh600938,sz002236
 ```
 ASDeskData/
 ├── settings.json          资金、风险、提醒、可选 DeepSeek
+├── settings.json.bak      上一次设置备份
 ├── state.json             账本与运行状态
+├── state.json.bak         上一次账本备份
+├── state.undo.json        最近一次成交/持仓修正前的快照
 ├── cache/
 │   ├── 000300.json        指数日线
 │   ├── 002236.json        个股日线
@@ -203,9 +206,13 @@ ASDeskData/
 所有写入使用：
 
 1. 写 `*.tmp` 并调用 `fsync`；
-2. 用 `os.Rename` 原子替换目标文件；
-3. 目录项也尽量 `fsync`；
-4. 读取失败能明确报错，不吞掉损坏文件。
+2. 覆盖前把上一份文件复制为 `*.bak`；
+3. 用 `os.Rename` 原子替换目标文件；
+4. 目录项也尽量 `fsync`。
+
+读取 `state.json` 失败时：先把坏文件改名为 `state.json.corrupt-时间戳`，再尝试 `state.json.bak`；备份也不可用时才新建空账本，并在首屏提示用户。`settings.json` 同理。账本不会因为一份坏 JSON 而无法启动。
+
+设置页的“导出账本备份”把 `state` + `settings` 打成单个 JSON；“导入账本备份”整体替换账本与设置。`state.undo.json` 保存最近一次买入/卖出/持仓修正前的完整快照，用于“撤销上一笔”。
 
 没有 SQLite，没有 Core Data，没有云端同步。
 

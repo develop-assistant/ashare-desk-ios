@@ -276,6 +276,10 @@ func (d *Desk) Intraday(opts IntradayOptions) IntradayResult {
 		result.Text = result.Reason
 		return result
 	}
+	// 盘中轮询也把现价写回持仓，避免用户只在手动刷新时才看到新价格。
+	if !opts.Mock {
+		applyQuotesToPositions(d.store, result.Quotes)
+	}
 	for symbol, q := range result.Quotes {
 		if q.Name == "" {
 			q.Name = names[symbol]

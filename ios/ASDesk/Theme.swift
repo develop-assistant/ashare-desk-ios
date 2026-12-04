@@ -10,6 +10,15 @@ enum Theme {
 }
 
 enum Fmt {
+    private static let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    static var today: String { dayFormatter.string(from: Date()) }
+
     static func money(_ value: Double?) -> String {
         guard let value else { return "—" }
         return String(format: "¥%.0f", value)
