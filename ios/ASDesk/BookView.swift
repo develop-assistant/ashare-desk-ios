@@ -483,6 +483,11 @@ struct TargetAdviceSheet: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            if !advice.trancheNote.isEmpty {
+                Text(advice.trancheNote)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
         }
 
         if !advice.reason.isEmpty {
@@ -511,6 +516,7 @@ struct TargetAdviceSheet: View {
         switch label {
         case "T1": return Theme.gold
         case "T2": return Theme.accent
+        case "目标": return Theme.accent
         default: return Theme.down
         }
     }

@@ -41,6 +41,7 @@ type TargetAdvice struct {
 	RMultiple     float64         `json:"r_multiple"`
 	Resistance    float64         `json:"resistance"`
 	Tranches      []TargetTranche `json:"tranches"`
+	TrancheNote   string          `json:"tranche_note"`
 	Reason        string          `json:"reason"`
 	Warning       string          `json:"warning"`
 }
@@ -135,17 +136,28 @@ func SuggestTarget(pos Position, f *Frame, s Settings) (TargetAdvice, error) {
 		Resistance: round2(t3.price),
 	}
 
-	weights := []float64{0.4, 0.4, 0.2}
-	qtys := allocateQty(pos.Qty, weights)
-	for idx, item := range []struct {
+	plans := planTrancheQty(pos.Qty)
+	type trancheSource struct {
 		label string
 		c     levelCluster
 		price float64
-	}{
-		{"T1", t1, t1.price},
-		{"T2", t2, primary},
-		{"T3", t3, t3.price},
-	} {
+	}
+	sources := []trancheSource{}
+	switch len(plans) {
+	case 1:
+		// 只有 1 手，无法分批：用主目标一次性执行，T1/T3 只作观察位。
+		sources = append(sources, trancheSource{plans[0].label, t2, primary})
+	case 2:
+		sources = append(sources,
+			trancheSource{plans[0].label, t1, t1.price},
+			trancheSource{plans[1].label, t2, primary})
+	default:
+		sources = append(sources,
+			trancheSource{plans[0].label, t1, t1.price},
+			trancheSource{plans[1].label, t2, primary},
+			trancheSource{plans[2].label, t3, t3.price})
+	}
+	for idx, item := range sources {
 		p := round2(item.price)
 		if p <= 0 {
 			continue
@@ -155,13 +167,15 @@ func SuggestTarget(pos Position, f *Frame, s Settings) (TargetAdvice, error) {
 		if p < entry {
 			basis = "减亏位 · " + basis
 		}
+		qty := plans[idx].qty
 		adv.Tranches = append(adv.Tranches, TargetTranche{
 			Label: item.label, Price: p, Low: round2(item.c.low), High: round2(item.c.high),
-			Qty: qtys[idx], Pct: weights[idx], Basis: basis,
-			Profit:    round2((p - entry) * float64(qtys[idx])),
+			Qty: qty, Pct: plans[idx].pct, Basis: basis,
+			Profit:    round2((p - entry) * float64(qty)),
 			RMultiple: round2((p - entry) / risk),
 		})
 	}
+	adv.TrancheNote = trancheNote(pos.Qty, len(adv.Tranches))
 
 	adv.Reason = targetReason(adv, t1, t2, t3)
 	adv.Warning = targetWarning(adv, pos)
@@ -645,50 +659,167 @@ func clusterBasisAt(c levelCluster, price, atr float64, maxLabels int) string {
 	return strings.Join(labels, " + ")
 }
 
-func allocateQty(total int, pcts []float64) []int {
-	out := make([]int, len(pcts))
+const shareLot = 100
+
+type tranchePlan struct {
+	label string
+	qty   int
+	pct   float64
+}
+
+// planTrancheQty 按 A 股 1 手 = 100 股拆分止盈档位。
+// 100 股只有 1 手，拆 3 档没有意义；200 股拆 2 档；300 股以上才拆 3 档。
+// 每档尽量为 100 股整数倍，零股并入最后一档一次性卖出。
+func planTrancheQty(total int) []tranchePlan {
 	if total <= 0 {
+		return []tranchePlan{{label: "目标"}}
+	}
+	lots := total / shareLot
+	odd := total % shareLot
+	n := lots
+	if n > 3 {
+		n = 3
+	}
+	if n < 1 {
+		n = 1
+	}
+
+	labels := []string{"T1", "T2", "T3"}
+	weights := []float64{0.4, 0.4, 0.2}
+	switch n {
+	case 1:
+		labels = []string{"目标"}
+	case 2:
+		labels = []string{"T1", "T2"}
+		weights = []float64{0.5, 0.5}
+	}
+
+	out := make([]tranchePlan, n)
+	if n == 1 {
+		out[0] = tranchePlan{label: labels[0], qty: total, pct: 1}
 		return out
 	}
+
+	// 先给每档 1 手，再把剩余整手按权重补给“缺口最大”的档位。
+	base := make([]int, n)
+	targets := make([]float64, n)
+	for i := 0; i < n; i++ {
+		base[i] = 1
+		targets[i] = float64(lots) * weights[i]
+	}
+	remaining := lots - n
+	for remaining > 0 {
+		idx := 0
+		best := targets[0] - float64(base[0])
+		for i := 1; i < n; i++ {
+			if d := targets[i] - float64(base[i]); d > best {
+				best = d
+				idx = i
+			}
+		}
+		base[idx]++
+		remaining--
+	}
+
 	used := 0
-	for i, p := range pcts {
-		if i == len(pcts)-1 {
-			out[i] = maxInt(total-used, 0)
-			break
+	for i := 0; i < n; i++ {
+		qty := base[i] * shareLot
+		if i == n-1 {
+			qty += odd
 		}
-		q := int(math.Round(float64(total) * p))
-		if q < 0 {
-			q = 0
+		out[i] = tranchePlan{label: labels[i], qty: qty}
+		used += qty
+	}
+	if used != total {
+		out[n-1].qty += total - used
+	}
+	for i := range out {
+		if total > 0 {
+			out[i].pct = float64(out[i].qty) / float64(total)
 		}
-		if used+q > total {
-			q = total - used
-		}
-		out[i] = q
-		used += q
 	}
 	return out
 }
 
-func targetReason(a TargetAdvice, t1, t2, t3 levelCluster) string {
-	var parts []string
-	parts = append(parts, fmt.Sprintf("主目标 %.2f 由 %s 共振", a.Primary, clusterBasisAt(t2, a.Primary, a.ATR, 4)))
-	if len(a.Tranches) > 0 {
-		parts = append(parts, fmt.Sprintf("T1 %.2f 由 %s", a.Tranches[0].Price, clusterBasisAt(t1, a.Tranches[0].Price, a.ATR, 3)))
+// trancheNote 解释为什么拆成这么多档，以及零股怎么处理。
+func trancheNote(total, n int) string {
+	if total <= 0 {
+		return ""
 	}
-	parts = append(parts, fmt.Sprintf("T3 %.2f 由 %s", t3.price, clusterBasisAt(t3, t3.price, a.ATR, 3)))
+	lots := total / shareLot
+	odd := total % shareLot
+	switch n {
+	case 1:
+		if total < shareLot {
+			return fmt.Sprintf("持仓 %d 股，不足 1 手；只能一次性卖出。", total)
+		}
+		return fmt.Sprintf("持仓 %d 股（%d 手），不足 2 手，无法有效分批；建议在目标价附近一次卖出。", total, lots)
+	case 2:
+		if odd > 0 {
+			return fmt.Sprintf("持仓 %d 股（%d 手 + %d 股零股），拆 2 档；零股并入最后一档一起卖出。", total, lots, odd)
+		}
+		return fmt.Sprintf("持仓 %d 股（%d 手），拆 2 档，每档至少 1 手。", total, lots)
+	default:
+		if odd > 0 {
+			return fmt.Sprintf("持仓 %d 股（%d 手 + %d 股零股），按 4:4:2 拆 3 档；零股并入最后一档一起卖出。", total, lots, odd)
+		}
+		return fmt.Sprintf("持仓 %d 股（%d 手），按 4:4:2 拆 3 档，每档为 100 股整数倍。", total, lots)
+	}
+}
+
+func targetReason(a TargetAdvice, t1, t2, t3 levelCluster) string {
+	parts := []string{
+		fmt.Sprintf("主目标 %.2f 由 %s 共振", a.Primary, clusterBasisAt(t2, a.Primary, a.ATR, 4)),
+	}
+	switch len(a.Tranches) {
+	case 0:
+		// 没有持仓股数，只保留主目标。
+	case 1:
+		parts = append(parts, fmt.Sprintf(
+			"持仓仅 1 手，无法有效分批；T1 %.2f、T3 %.2f 只作观察位",
+			t1.price, t3.price))
+	case 2:
+		parts = append(parts, fmt.Sprintf("T1 %.2f 由 %s",
+			a.Tranches[0].Price, clusterBasisAt(t1, a.Tranches[0].Price, a.ATR, 3)))
+	default:
+		parts = append(parts, fmt.Sprintf("T1 %.2f 由 %s",
+			a.Tranches[0].Price, clusterBasisAt(t1, a.Tranches[0].Price, a.ATR, 3)))
+		parts = append(parts, fmt.Sprintf("T3 %.2f 由 %s",
+			t3.price, clusterBasisAt(t3, t3.price, a.ATR, 3)))
+	}
 	return strings.Join(parts, "；") + "。"
 }
 
 func targetWarning(a TargetAdvice, pos Position) string {
 	warnings := []string{}
+	first := TargetTranche{}
+	if len(a.Tranches) > 0 {
+		first = a.Tranches[0]
+	}
+	firstLabel := "T1"
+	if first.Label != "" {
+		firstLabel = first.Label
+	}
+	single := len(a.Tranches) <= 1
 	switch {
 	case a.RMultiple < 1.0:
-		warnings = append(warnings, fmt.Sprintf(
-			"主目标只有 %.2fR，低于 1R：当前结构的上行空间小于风险。优先在 T1 减仓并把止损移到成本，不要为 2R 死等。",
-			a.RMultiple))
+		if single {
+			warnings = append(warnings, fmt.Sprintf(
+				"主目标只有 %.2fR，低于 1R：当前结构的上行空间小于风险。只有 1 档时不要为 2R 死等，到目标价附近就执行。",
+				a.RMultiple))
+		} else {
+			warnings = append(warnings, fmt.Sprintf(
+				"主目标只有 %.2fR，低于 1R：当前结构的上行空间小于风险。优先在 %s 减仓并把止损移到成本，不要为 2R 死等。",
+				a.RMultiple, firstLabel))
+		}
 	case a.RMultiple < 1.5:
-		warnings = append(warnings, fmt.Sprintf(
-			"主目标约 %.2fR，风险收益比一般；建议 T1 成交后把止损上移。", a.RMultiple))
+		if single {
+			warnings = append(warnings, fmt.Sprintf(
+				"主目标约 %.2fR，风险收益比一般；到目标价附近执行，不要过度恋战。", a.RMultiple))
+		} else {
+			warnings = append(warnings, fmt.Sprintf(
+				"主目标约 %.2fR，风险收益比一般；建议 %s 成交后把止损上移。", a.RMultiple, firstLabel))
+		}
 	}
 	if pos.Target > 0 && a.Resistance > 0 && pos.Target > a.Resistance*1.02 {
 		warnings = append(warnings, fmt.Sprintf(
@@ -703,20 +834,22 @@ func targetWarning(a TargetAdvice, pos Position) string {
 				a.Resistance, distATR))
 		}
 	}
-	if a.Price < a.Entry {
-		t1Under := len(a.Tranches) > 0 && a.Tranches[0].Price < a.Entry
-		switch {
-		case t1Under:
+	if a.Price < a.Entry && first.Price > 0 {
+		if first.Price < a.Entry {
 			warnings = append(warnings, fmt.Sprintf(
-				"现价 %.2f 和 T1 %.2f 都低于成本 %.2f，当前是浮亏状态；第一档阻力只是减亏离场，不是盈利止盈。先控制仓位，不要用加仓摊薄成本代替止损纪律。",
-				a.Price, a.Tranches[0].Price, a.Entry))
+				"现价 %.2f 和 %s %.2f 都低于成本 %.2f，当前是浮亏状态；%s 只是减亏离场，不是盈利止盈。先控制仓位，不要用加仓摊薄成本代替止损纪律。",
+				a.Price, firstLabel, first.Price, a.Entry, firstLabel))
 			warnings = append(warnings, fmt.Sprintf(
-				"T1 %.2f 成交后仍为亏损；它用于降低风险敞口，不应被当作“已经止盈”。",
-				a.Tranches[0].Price))
-		default:
+				"%s %.2f 成交后仍为亏损；它用于降低风险敞口，不应被当作“已经止盈”。",
+				firstLabel, first.Price))
+		} else if single {
 			warnings = append(warnings, fmt.Sprintf(
-				"现价 %.2f 低于成本 %.2f，当前是浮亏状态；但 T1 已在成本之上，反弹到 T1 时优先减仓，并考虑把止损移到成本。",
-				a.Price, a.Entry))
+				"现价 %.2f 低于成本 %.2f，当前是浮亏状态；但目标价已在成本之上，反弹到 %.2f 时一次性卖出，未到目标前守好止损。",
+				a.Price, a.Entry, first.Price))
+		} else {
+			warnings = append(warnings, fmt.Sprintf(
+				"现价 %.2f 低于成本 %.2f，当前是浮亏状态；但 %s 已在成本之上，反弹到 %s 时优先减仓，并考虑把止损移到成本。",
+				a.Price, a.Entry, firstLabel, firstLabel))
 		}
 	}
 	return strings.Join(warnings, "\n")
@@ -730,9 +863,12 @@ func FormatTargetAdvice(a TargetAdvice) string {
 	fmt.Fprintf(&b, "ATR14 %.2f  每股风险 %.2f  主目标 %.2f（区间 %.2f–%.2f）\n",
 		a.ATR, a.Risk, a.Primary, a.Low, a.High)
 	fmt.Fprintf(&b, "上行空间 %.1f%%  约 %.2fR\n", a.UpsidePct*100, a.RMultiple)
-	b.WriteString("止盈阶梯：\n")
+	fmt.Fprintf(&b, "止盈阶梯（%d 档）：\n", len(a.Tranches))
 	for _, t := range a.Tranches {
 		fmt.Fprintf(&b, "  %s %.2f（%.0f%%，%d股）：%s\n", t.Label, t.Price, t.Pct*100, t.Qty, t.Basis)
+	}
+	if a.TrancheNote != "" {
+		b.WriteString("  " + a.TrancheNote + "\n")
 	}
 	if a.CurrentTarget > 0 {
 		fmt.Fprintf(&b, "账本目标 %.2f\n", a.CurrentTarget)
@@ -741,14 +877,24 @@ func FormatTargetAdvice(a TargetAdvice) string {
 		b.WriteString("⚠️ " + a.Warning + "\n")
 	}
 	if len(a.Tranches) > 0 {
-		t1 := a.Tranches[0].Price
-		switch {
-		case a.Entry <= 0:
-			// 没有成本就不谈保本。
-		case t1 > a.Entry:
-			fmt.Fprintf(&b, "止损管理：T1 成交后上移到成本 %.2f；T2 成交后上移到 T1 %.2f 附近。\n", a.Entry, t1)
+		switch len(a.Tranches) {
+		case 1:
+			fmt.Fprintf(&b, "止损管理：目标 %.2f 成交后清仓；未到目标前按止损 %.2f 执行。\n",
+				a.Tranches[0].Price, a.Stop)
+		case 2:
+			t1 := a.Tranches[0].Price
+			if a.Entry > 0 && t1 > a.Entry {
+				fmt.Fprintf(&b, "止损管理：T1 成交后上移到成本 %.2f；T2 成交后清仓。\n", a.Entry)
+			} else {
+				fmt.Fprintf(&b, "止损管理：T1 %.2f 低于成本 %.2f，成交后仍不能保本；止损最多上移到 T1 下方约 1×ATR，T2 成交后清仓。\n", t1, a.Entry)
+			}
 		default:
-			fmt.Fprintf(&b, "止损管理：T1 %.2f 低于成本 %.2f，成交后仍不能保本；止损最多上移到 T1 下方约 1×ATR，等价格重新站上成本后再谈保本。\n", t1, a.Entry)
+			t1 := a.Tranches[0].Price
+			if a.Entry > 0 && t1 > a.Entry {
+				fmt.Fprintf(&b, "止损管理：T1 成交后上移到成本 %.2f；T2 成交后上移到 T1 %.2f 附近；T3 成交后清仓。\n", a.Entry, t1)
+			} else {
+				fmt.Fprintf(&b, "止损管理：T1 %.2f 低于成本 %.2f，成交后仍不能保本；止损最多上移到 T1 下方约 1×ATR，等价格重新站上成本后再谈保本。\n", t1, a.Entry)
+			}
 		}
 	}
 	b.WriteString("这是只读建议，不自动改账本；不构成投资建议。")

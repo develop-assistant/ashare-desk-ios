@@ -250,6 +250,7 @@ struct TargetAdvice: Codable {
     var rMultiple: Double
     var resistance: Double
     var tranches: [TargetTranche]?
+    var trancheNote: String
     var reason: String
     var warning: String
 }

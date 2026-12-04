@@ -73,26 +73,37 @@ func TestChooseTranchesAscending(t *testing.T) {
 	}
 }
 
-func TestAllocateQty(t *testing.T) {
+func TestPlanTrancheQty(t *testing.T) {
 	for _, tc := range []struct {
-		total int
-		want  []int
+		total  int
+		labels []string
+		qtys   []int
 	}{
-		{500, []int{200, 200, 100}},
-		{100, []int{40, 40, 20}},
-		{0, []int{0, 0, 0}},
+		{100, []string{"目标"}, []int{100}},
+		{200, []string{"T1", "T2"}, []int{100, 100}},
+		{250, []string{"T1", "T2"}, []int{100, 150}},
+		{300, []string{"T1", "T2", "T3"}, []int{100, 100, 100}},
+		{500, []string{"T1", "T2", "T3"}, []int{200, 200, 100}},
+		{350, []string{"T1", "T2", "T3"}, []int{100, 100, 150}},
+		{0, []string{"目标"}, []int{0}},
 	} {
-		got := allocateQty(tc.total, []float64{0.4, 0.4, 0.2})
+		got := planTrancheQty(tc.total)
+		if len(got) != len(tc.qtys) {
+			t.Errorf("planTrancheQty(%d) 档数=%d want %d", tc.total, len(got), len(tc.qtys))
+			continue
+		}
 		sum := 0
 		for i := range got {
-			if got[i] != tc.want[i] {
-				t.Errorf("allocateQty(%d)=%v want %v", tc.total, got, tc.want)
-				break
+			if got[i].label != tc.labels[i] {
+				t.Errorf("planTrancheQty(%d)[%d] label=%q want %q", tc.total, i, got[i].label, tc.labels[i])
 			}
-			sum += got[i]
+			if got[i].qty != tc.qtys[i] {
+				t.Errorf("planTrancheQty(%d)[%d] qty=%d want %d", tc.total, i, got[i].qty, tc.qtys[i])
+			}
+			sum += got[i].qty
 		}
 		if sum != tc.total {
-			t.Errorf("allocateQty(%d) 合计 %d", tc.total, sum)
+			t.Errorf("planTrancheQty(%d) 合计 %d", tc.total, sum)
 		}
 	}
 }
@@ -166,5 +177,69 @@ func TestSuggestTargetWarnsWhenUnderwater(t *testing.T) {
 	text := FormatTargetAdvice(adv)
 	if !strings.Contains(text, "不能保本") {
 		t.Errorf("T1 低于成本时不应建议把止损移到成本:\n%s", text)
+	}
+}
+
+func TestSuggestTargetAdaptsToLotSize(t *testing.T) {
+	f := syntheticFrame("TEST", 160)
+	base := Position{
+		Symbol: "TEST", Name: "测试股",
+		AvgCost: 10.0, EntryPrice: 10.0, Stop: 9.5, Target: 12.0,
+	}
+
+	one := base
+	one.Qty = 100
+	adv, err := SuggestTarget(one, f, DefaultSettings())
+	if err != nil {
+		t.Fatalf("SuggestTarget(100): %v", err)
+	}
+	if len(adv.Tranches) != 1 {
+		t.Fatalf("100 股应只有 1 档，得到 %d: %+v", len(adv.Tranches), adv.Tranches)
+	}
+	if adv.Tranches[0].Label != "目标" || adv.Tranches[0].Qty != 100 {
+		t.Errorf("100 股档位=%+v want 目标/100", adv.Tranches[0])
+	}
+	if !strings.Contains(adv.TrancheNote, "无法有效分批") {
+		t.Errorf("100 股应说明无法分批: %q", adv.TrancheNote)
+	}
+
+	two := base
+	two.Qty = 200
+	adv, err = SuggestTarget(two, f, DefaultSettings())
+	if err != nil {
+		t.Fatalf("SuggestTarget(200): %v", err)
+	}
+	if len(adv.Tranches) != 2 {
+		t.Fatalf("200 股应拆 2 档，得到 %d", len(adv.Tranches))
+	}
+	if adv.Tranches[0].Qty != 100 || adv.Tranches[1].Qty != 100 {
+		t.Errorf("200 股分档=%d/%d want 100/100", adv.Tranches[0].Qty, adv.Tranches[1].Qty)
+	}
+	if adv.Tranches[0].Label != "T1" || adv.Tranches[1].Label != "T2" {
+		t.Errorf("200 股标签=%q/%q want T1/T2", adv.Tranches[0].Label, adv.Tranches[1].Label)
+	}
+
+	// 350 股 = 3 手 + 50 股零股，零股并入最后一档。
+	odd := base
+	odd.Qty = 350
+	adv, err = SuggestTarget(odd, f, DefaultSettings())
+	if err != nil {
+		t.Fatalf("SuggestTarget(350): %v", err)
+	}
+	if len(adv.Tranches) != 3 {
+		t.Fatalf("350 股应拆 3 档，得到 %d", len(adv.Tranches))
+	}
+	sum := 0
+	for _, tr := range adv.Tranches {
+		sum += tr.Qty
+	}
+	if sum != 350 {
+		t.Errorf("350 股分档合计=%d", sum)
+	}
+	if adv.Tranches[2].Qty != 150 {
+		t.Errorf("零股应并入最后一档，得到 %d", adv.Tranches[2].Qty)
+	}
+	if !strings.Contains(adv.TrancheNote, "零股") {
+		t.Errorf("含零股时应说明处理方式: %q", adv.TrancheNote)
 	}
 }
