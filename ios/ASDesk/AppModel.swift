@@ -71,7 +71,14 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async {
                 if showProgress { self.busy = false }
                 do {
-                    self.quotes = try Bridge.decode(raw, as: [String: Quote].self)
+                    let next = try Bridge.decode(raw, as: [String: Quote].self)
+                    self.quotes = next
+                    if next.isEmpty {
+                        self.toast("没有拉到实时行情，请检查网络后重试")
+                    } else {
+                        // 内核已把现价写回持仓；重新读取账本，持仓页和权益才会更新。
+                        self.reload(showProgress: false)
+                    }
                 } catch {
                     self.present(error)
                 }

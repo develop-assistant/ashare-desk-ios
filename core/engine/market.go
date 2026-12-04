@@ -672,6 +672,30 @@ func (q Quote) Pct() float64 {
 	return q.Price/q.PrevClose - 1
 }
 
+// applyQuotesToPositions 把实时快照写回持仓的 LastPrice。
+// 只更新拿到有效价格的股票，网络失败时不会清空原值。
+func applyQuotesToPositions(store *Store, quotes map[string]Quote) int {
+	if store == nil || len(quotes) == 0 {
+		return 0
+	}
+	updated := 0
+	for _, pos := range store.Positions() {
+		q, ok := quotes[pos.Symbol]
+		if !ok || q.Price <= 0 || !Valid(q.Price) {
+			continue
+		}
+		if pos.LastPrice == q.Price {
+			continue
+		}
+		pos.LastPrice = q.Price
+		if err := store.UpsertPosition(pos); err != nil {
+			continue
+		}
+		updated++
+	}
+	return updated
+}
+
 // FetchQuotes 实时行情：腾讯优先，新浪回退。
 func FetchQuotes(symbols []string) map[string]Quote {
 	out := fetchTencentQuotes(symbols)

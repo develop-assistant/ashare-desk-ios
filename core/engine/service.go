@@ -404,5 +404,9 @@ func (d *Desk) RefreshQuotes() map[string]Quote {
 			symbols = append(symbols, order.Symbol)
 		}
 	}
-	return FetchQuotes(symbols)
+	quotes := FetchQuotes(symbols)
+	// 持仓页的现价、市值和持仓盈亏都读 LastPrice；刷新后必须写回账本，
+	// 否则要等到下一次 scan 才会更新。
+	applyQuotesToPositions(d.store, quotes)
+	return quotes
 }
