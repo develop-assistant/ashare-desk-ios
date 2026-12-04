@@ -14,6 +14,8 @@ enum Fmt {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
+        // 行情时间统一按北京时间，避免设备时区不同导致“非今日”误判。
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
         return formatter
     }()
 
