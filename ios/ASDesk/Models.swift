@@ -317,6 +317,9 @@ struct StatusSnapshot: Codable {
     var initialCapital: Double
     var totalPnl: Double
     var totalPnlPct: Double
+    var holdingCost: Double
+    var holdingPnl: Double
+    var holdingPnlPct: Double
     var positions: [Position]?
     var pending: [PendingOrder]?
     var plan: Plan?

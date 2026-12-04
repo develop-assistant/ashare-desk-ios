@@ -49,3 +49,36 @@ func TestSetCashDrivesEquityAndPnl(t *testing.T) {
 		t.Error("SetCash(-1) 应该报错")
 	}
 }
+
+func TestBuildStatusHoldingPnl(t *testing.T) {
+	dir := t.TempDir()
+	desk, err := NewDesk(dir)
+	if err != nil {
+		t.Fatalf("NewDesk: %v", err)
+	}
+	if err := desk.Store().UpsertPosition(Position{
+		Symbol: "600000", Name: "浦发银行", Sector: "银行", Qty: 100,
+		AvgCost: 10, EntryPrice: 10, LastPrice: 11, CostTotal: 1000,
+	}); err != nil {
+		t.Fatalf("UpsertPosition: %v", err)
+	}
+	// 老账本没有 cost_total 时，用均价 × 股数兜底。
+	if err := desk.Store().UpsertPosition(Position{
+		Symbol: "000001", Name: "平安银行", Sector: "银行", Qty: 100,
+		AvgCost: 8, EntryPrice: 8, LastPrice: 7.5,
+	}); err != nil {
+		t.Fatalf("UpsertPosition: %v", err)
+	}
+
+	status := BuildStatus(desk.Store(), desk.Settings())
+	// 市值 = 1100 + 750 = 1850；成本 = 1000 + 800 = 1800。
+	if status.HoldingCost != 1800 {
+		t.Errorf("holding cost=%v want 1800", status.HoldingCost)
+	}
+	if status.HoldingPnl != 50 {
+		t.Errorf("holding pnl=%v want 50", status.HoldingPnl)
+	}
+	if status.HoldingPnlPct != round4(50.0/1800.0) {
+		t.Errorf("holding pnl pct=%v want %v", status.HoldingPnlPct, round4(50.0/1800.0))
+	}
+}

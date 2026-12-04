@@ -16,7 +16,7 @@ struct SettingsView: View {
                 } header: {
                     Text("账户资金")
                 } footer: {
-                    Text("接入 App 前已有持仓时：先录入持仓，再把“可用资金”改成券商里的真实可用资金。总权益 = 可用资金 + 持仓市值（按最近一次扫描的收盘价估算）；累计盈亏相对初始资金计算。")
+                    Text("接入 App 前已有持仓时：先录入持仓，再把“可用资金”改成券商里的真实可用资金。总权益 = 可用资金 + 持仓市值（按最近一次扫描的收盘价估算）。持仓盈亏 = 持仓市值 − 持仓成本，只看当前持仓的浮盈浮亏；累计盈亏 = 总权益 − 初始资金，包含已实现和未实现。")
                 }
 
                 Section {
@@ -198,6 +198,10 @@ struct SettingsView: View {
 
     private var grossValue: Double { model.state?.status.gross ?? 0 }
 
+    private var holdingsPnl: Double { model.state?.status.holdingPnl ?? 0 }
+
+    private var holdingsPnlPct: Double { model.state?.status.holdingPnlPct ?? 0 }
+
     private var equityValue: Double { draftCash + grossValue }
 
     private var pnlValue: Double { equityValue - draftCapital }
@@ -209,6 +213,9 @@ struct SettingsView: View {
     private var accountSummary: some View {
         VStack(spacing: 8) {
             summaryRow("持仓市值", Fmt.money(grossValue), color: .primary)
+            summaryRow("持仓盈亏",
+                       "\(Fmt.signedMoney(holdingsPnl))（\(Fmt.signedPct(holdingsPnlPct))）",
+                       color: Fmt.pnlColor(holdingsPnlPct))
             summaryRow("总权益", Fmt.money(equityValue), color: .primary)
             summaryRow("累计盈亏",
                        "\(Fmt.signedMoney(pnlValue))（\(Fmt.signedPct(pnlPctValue))）",
