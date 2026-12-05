@@ -178,6 +178,8 @@ make open
 ## 文档
 
 - [架构与数据流](docs/ARCHITECTURE.md)
+- [交易规则](docs/TRADING_RULES.md)
+- [加仓与补仓设计评估](docs/ADD_POSITION_POLICY.md)
 - [iOS 构建与免费账号侧载](docs/IOS_BUILD.md)
 - [云端无签名 IPA + Sideloadly 安装](docs/CLOUD_BUILD.md)
 - [交易规则与参数](docs/TRADING_RULES.md)
