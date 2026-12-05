@@ -338,7 +338,12 @@ func AssessPortfolio(positions []Position, entries []Order, frames map[string]*F
 	risk.CashFloorPct = round2(s.CashFloor * 100)
 	risk.DDHalfPct = round2(s.DDHalf * 100)
 	risk.DDHaltPct = round2(s.DDHalt * 100)
+	risk.ClusterCorrThreshold = round2(s.ClusterCorrThreshold)
+	risk.ClusterMaxPct = round2(s.ClusterMaxPct * 100)
+	risk.LiquidityDays = s.LiquidityDays
+	risk.LiquidityMaxPct = round2(s.LiquidityMaxPct * 100)
 	risk.Drawdown = round4(drawdown)
+	risk.Clusters = clusterExposure(positions, entries, frames, equity, s)
 	risk.RiskBudgetPct = round2(s.PortfolioRiskBudget * 100)
 	risk.RiskBudget = round2(equity * s.PortfolioRiskBudget)
 	if risk.RiskBudget > 0 {
@@ -394,6 +399,16 @@ func AssessPortfolio(positions []Position, entries []Order, frames map[string]*F
 	for _, row := range risk.Sleeves {
 		if row.Sleeve == SleeveETF && row.Pct > row.LimitPct+0.1 {
 			risk.Warnings = append(risk.Warnings, "ETF/指数袖套 "+f1(row.Pct)+"%，超过 "+f1(row.LimitPct)+" 上限")
+		}
+	}
+	for _, row := range risk.Clusters {
+		if row.Pct > row.LimitPct+0.1 {
+			risk.Warnings = append(risk.Warnings, "高相关簇 "+joinStr(row.Names, "/")+" 合计 "+f1(row.Pct)+"%，超过 "+f1(row.LimitPct)+" 上限")
+		}
+	}
+	for _, row := range risk.Positions {
+		if row.AvgAmount > 0 && row.LiquidityPct > s.LiquidityMaxPct*100+0.01 {
+			risk.Warnings = append(risk.Warnings, row.Name+" 持仓占 "+itoa(s.LiquidityDays)+" 日均额 "+f1(row.LiquidityPct)+"%，超过 "+f1(s.LiquidityMaxPct*100)+" 流动性上限")
 		}
 	}
 	if drawdown <= -s.DDHalt {
@@ -457,6 +472,7 @@ func positionRiskRows(positions []Position, entries []Order, frames map[string]*
 			riskCash = (price - pos.Stop) * float64(pos.Qty)
 		}
 		beta, _ := BetaCorr(frames[pos.Symbol], index, s.PortfolioBetaBars)
+		avg := averageAmount(frames[pos.Symbol], s.LiquidityDays)
 		rows = append(rows, PositionRiskRow{
 			Symbol: pos.Symbol, Name: pos.Name, Sector: pos.Sector,
 			Sleeve: SleeveOf(pos.Symbol, pos.Name), Kind: "持仓",
@@ -464,10 +480,12 @@ func positionRiskRows(positions []Position, entries []Order, frames map[string]*
 			StopDistPct: stopDistance(price, pos.Stop),
 			RiskCash:    round2(riskCash), Beta: roundPtr(beta),
 			LimitLoss: round2(price * LimitRate(pos.Symbol, pos.Name) * float64(pos.Qty)),
+			AvgAmount: round2(avg), LiquidityPct: liquidityPct(value, avg),
 		})
 	}
 	for _, order := range entries {
 		value := order.RefPrice * float64(order.Qty)
+		avg := averageAmount(frames[order.Symbol], s.LiquidityDays)
 		rows = append(rows, PositionRiskRow{
 			Symbol: order.Symbol, Name: order.Name, Sector: order.Sector,
 			Sleeve: SleeveOf(order.Symbol, order.Name), Kind: "计划买入",
@@ -475,6 +493,7 @@ func positionRiskRows(positions []Position, entries []Order, frames map[string]*
 			StopDistPct: stopDistance(order.RefPrice, order.Stop),
 			RiskCash:    round2(math.Max(order.RiskCash, 0)),
 			LimitLoss:   round2(order.RefPrice * LimitRate(order.Symbol, order.Name) * float64(order.Qty)),
+			AvgAmount:   round2(avg), LiquidityPct: liquidityPct(value, avg),
 		})
 	}
 	totalRisk := 0.0

@@ -266,6 +266,31 @@ func BuildStrategyHealth(trades []Trade, s Settings) []StrategyHealth {
 		}
 		score = math.Max(0, math.Min(100, score))
 
+		ciOK := false
+		expLow, expHigh, winLow, winHigh := 0.0, 0.0, 0.0, 0.0
+		if count >= 5 {
+			values := make([]float64, 0, count)
+			winValues := make([]float64, 0, count)
+			for _, t := range group {
+				if t.Pnl == nil {
+					continue
+				}
+				values = append(values, *t.Pnl)
+				if *t.Pnl > 0 {
+					winValues = append(winValues, 1)
+				} else {
+					winValues = append(winValues, 0)
+				}
+			}
+			low, high, ok1 := BootstrapInterval(values)
+			wl, wh, ok2 := BootstrapInterval(winValues)
+			if ok1 && ok2 {
+				ciOK = true
+				expLow, expHigh = low, high
+				winLow, winHigh = wl, wh
+			}
+		}
+
 		status := "healthy"
 		reason := "最近窗口没有明显衰减。"
 		if stat, ok := stats[key]; ok && stat.Disabled() {
@@ -290,7 +315,9 @@ func BuildStrategyHealth(trades []Trade, s Settings) []StrategyHealth {
 			OverallExpectancy: expectancy, RecentCount: recentCount,
 			RecentWinRate: recentWinRate, RecentExpectancy: recentExpectancy,
 			Decay: decay, Consistency: consistency, HealthScore: score,
-			Status: status, Reason: reason,
+			Status: status, Reason: reason, CIOK: ciOK,
+			ExpectancyLow: expLow, ExpectancyHigh: expHigh,
+			WinRateLow: winLow, WinRateHigh: winHigh,
 		})
 	}
 	sort.SliceStable(rows, func(i, j int) bool {

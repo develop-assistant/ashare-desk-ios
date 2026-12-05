@@ -115,6 +115,14 @@ func FormatPortfolio(risk PortfolioRisk) []string {
 		}
 		lines = append(lines, "袖套："+strings.Join(parts, "；"))
 	}
+	if len(risk.Clusters) > 0 {
+		parts := []string{}
+		for _, row := range risk.Clusters {
+			parts = append(parts, fmt.Sprintf("%s %.1f%%（上限 %.0f%%）",
+				strings.Join(row.Names, "/"), row.Pct, row.LimitPct))
+		}
+		lines = append(lines, "高相关簇："+strings.Join(parts, "；"))
+	}
 	if len(risk.Sectors) > 0 {
 		parts := []string{}
 		for i, row := range risk.Sectors {
@@ -139,8 +147,12 @@ func FormatPortfolio(risk PortfolioRisk) []string {
 			if row.Beta != nil {
 				beta = fmt.Sprintf("%.2f", *row.Beta)
 			}
-			lines = append(lines, fmt.Sprintf("- %s(%s) %s 仓位 %.1f%%，止损风险 ¥%.0f（占组合 %.1f%%），Beta %s",
-				row.Name, row.Symbol, row.Kind, row.WeightPct, row.RiskCash, row.RiskSharePct, beta))
+			line := fmt.Sprintf("- %s(%s) %s 仓位 %.1f%%，止损风险 ¥%.0f（占组合 %.1f%%），Beta %s",
+				row.Name, row.Symbol, row.Kind, row.WeightPct, row.RiskCash, row.RiskSharePct, beta)
+			if row.AvgAmount > 0 {
+				line += fmt.Sprintf("，占均额 %.1f%%", row.LiquidityPct)
+			}
+			lines = append(lines, line)
 		}
 	}
 	for _, item := range risk.Events {
@@ -309,6 +321,16 @@ func FormatBacktest(result BacktestResult) string {
 	if len(result.BenchmarkCurve) > 0 {
 		lines = append(lines, fmt.Sprintf("基准沪深300 %.1f%%  超额 %+.1f%%",
 			result.BenchmarkReturn*100, (ret-result.BenchmarkReturn)*100))
+	}
+	if result.UpCapture != nil || result.DownCapture != nil {
+		up, down := "—", "—"
+		if result.UpCapture != nil {
+			up = fmt.Sprintf("%.0f%%", *result.UpCapture*100)
+		}
+		if result.DownCapture != nil {
+			down = fmt.Sprintf("%.0f%%", *result.DownCapture*100)
+		}
+		lines = append(lines, fmt.Sprintf("上涨捕获 %s  下跌捕获 %s（下跌捕获越低越好）", up, down))
 	}
 	closed := result.Closed()
 	winRate := 0.0

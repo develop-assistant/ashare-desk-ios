@@ -182,6 +182,31 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 			etfCount++
 		}
 	}
+	clusterSymbols := []string{}
+	for _, p := range active {
+		if SleeveOf(p.Symbol, p.Name) == SleeveStock {
+			clusterSymbols = append(clusterSymbols, p.Symbol)
+		}
+	}
+	for _, sig := range signals {
+		if SleeveOf(sig.Symbol, sig.Name) == SleeveStock {
+			clusterSymbols = append(clusterSymbols, sig.Symbol)
+		}
+	}
+	clusterIDs := correlationClusters(frames, clusterSymbols, s.PortfolioCorrBars, s.ClusterCorrThreshold)
+	clusterValue := map[int]float64{}
+	for _, p := range active {
+		if SleeveOf(p.Symbol, p.Name) != SleeveStock {
+			continue
+		}
+		if id, ok := clusterIDs[p.Symbol]; ok {
+			price := p.LastPrice
+			if price <= 0 {
+				price = p.EntryPrice
+			}
+			clusterValue[id] += price * float64(p.Qty)
+		}
+	}
 	stats := StrategyMap(trades, s)
 	type rankedItem struct {
 		ev  float64
@@ -268,6 +293,18 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 			blocked = append(blocked, label+" ETF/指数袖套最多 "+itoa(s.ETFMaxPositions)+" 只")
 			continue
 		}
+		if avg := averageAmount(frames[sig.Symbol], s.LiquidityDays); avg > 0 && notional > avg*s.LiquidityMaxPct {
+			blocked = append(blocked, label+" 计划仓位超过 "+itoa(s.LiquidityDays)+" 日均额的 "+percent0(s.LiquidityMaxPct)+"，流动性不够")
+			continue
+		}
+		if !isETF {
+			if id, ok := clusterIDs[sig.Symbol]; ok && equity > 0 {
+				if (clusterValue[id]+notional)/equity > s.ClusterMaxPct {
+					blocked = append(blocked, label+" 高相关簇合计超过 "+percent0(s.ClusterMaxPct)+" 上限")
+					continue
+				}
+			}
+		}
 		sectorAfter := sectorValue[sig.Sector] + notional
 		if equity > 0 && sectorAfter/equity > s.MaxSector {
 			blocked = append(blocked, label+" 板块仓位超过 "+percent0(s.MaxSector))
@@ -281,6 +318,8 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 		if isETF {
 			etfValue += notional
 			etfCount++
+		} else if id, ok := clusterIDs[sig.Symbol]; ok {
+			clusterValue[id] += notional
 		}
 		reserved += notional + TradingCostFor("BUY", order.Symbol, order.RefPrice, order.Qty, s)
 	}

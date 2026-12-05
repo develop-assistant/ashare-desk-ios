@@ -16,7 +16,7 @@ import (
 )
 
 // Version 与 iOS 关于页一致。
-const Version = "1.1.0"
+const Version = "1.1.1"
 
 // Mobile App 的 Go 门面。一个 App 实例只创建一个。
 type Mobile struct {

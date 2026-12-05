@@ -1,6 +1,9 @@
 package engine
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestSimulateOOSSplit(t *testing.T) {
 	s := DefaultSettings()
@@ -54,5 +57,56 @@ func TestStrategyHealthDecay(t *testing.T) {
 	}
 	if rows[0].Decay >= 0 {
 		t.Fatalf("衰减应为负: %+v", rows[0])
+	}
+}
+
+func TestStrategyHealthBootstrapCI(t *testing.T) {
+	s := DefaultSettings()
+	s.DataDir = t.TempDir()
+	trades := []Trade{}
+	values := []float64{20, -10, 15, -8, 25, -12, 30, -9, 18, -11}
+	for i, pnl := range values {
+		v := pnl
+		trades = append(trades, Trade{
+			ID: i + 1, TS: DateText(syntheticFrame("x", 12).Dates[i]),
+			Symbol: "002236", Name: "大华股份", Side: "SELL", Strategy: "trend", Pnl: &v,
+		})
+	}
+	rows := BuildStrategyHealth(trades, s)
+	if len(rows) != 1 {
+		t.Fatalf("健康度行 = %d", len(rows))
+	}
+	row := rows[0]
+	if !row.CIOK {
+		t.Fatalf("样本足够时应计算置信区间: %+v", row)
+	}
+	if row.ExpectancyLow > row.ExpectancyHigh {
+		t.Fatalf("期望 CI 上下界反了: %+v", row)
+	}
+	if row.WinRateLow > row.WinRateHigh {
+		t.Fatalf("胜率 CI 上下界反了: %+v", row)
+	}
+}
+
+func TestCaptureRatios(t *testing.T) {
+	benchmark := []EquityPoint{
+		{Date: "2025-01-01", Equity: 100},
+		{Date: "2025-01-02", Equity: 110},
+		{Date: "2025-01-03", Equity: 99},
+	}
+	equity := []EquityPoint{
+		{Date: "2025-01-01", Equity: 100},
+		{Date: "2025-01-02", Equity: 115},
+		{Date: "2025-01-03", Equity: 109.25},
+	}
+	up, down := captureRatios(equity, benchmark)
+	if up == nil || down == nil {
+		t.Fatalf("capture 为空: up=%v down=%v", up, down)
+	}
+	if math.Abs(*up-1.5) > 1e-9 {
+		t.Fatalf("上涨捕获 = %.4f, want 1.5", *up)
+	}
+	if math.Abs(*down-0.5) > 1e-9 {
+		t.Fatalf("下跌捕获 = %.4f, want 0.5", *down)
 	}
 }

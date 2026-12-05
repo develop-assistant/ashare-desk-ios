@@ -52,6 +52,10 @@ struct SettingsView: View {
 
                 Section {
                     numberRow("组合风险预算", text: $draft.portfolioRiskBudgetPct, suffix: "%")
+                    numberRow("相关簇相关系数", text: $draft.clusterCorrThreshold, suffix: "")
+                    numberRow("相关簇上限", text: $draft.clusterMaxPct, suffix: "%")
+                    numberRow("流动性均额天数", text: $draft.liquidityDays, suffix: "天")
+                    numberRow("单票占均额上限", text: $draft.liquidityMaxPct, suffix: "%")
                     numberRow("ETF 袖套上限", text: $draft.etfMaxPct, suffix: "%")
                     numberRow("ETF 最多持仓", text: $draft.etfMaxPositions, suffix: "只")
                     numberRow("ETF 风险系数", text: $draft.etfRiskScale, suffix: "")
@@ -173,7 +177,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("版本", value: "1.1.0")
+                    LabeledContent("版本", value: "1.1.1")
                     LabeledContent("内核", value: "Go / gomobile")
                     Text("研究工具，不构成投资建议。所有交易由使用人自行决策并承担结果。")
                         .font(.caption)
@@ -244,6 +248,10 @@ struct SettingsView: View {
             "min_r": draft.double(draft.minR, fallback: 1.8),
             "min_ev": draft.double(draft.minEV, fallback: 66),
             "portfolio_risk_budget": draft.double(draft.portfolioRiskBudgetPct, fallback: 4) / 100,
+            "cluster_corr_threshold": draft.double(draft.clusterCorrThreshold, fallback: 0.75),
+            "cluster_max_pct": draft.double(draft.clusterMaxPct, fallback: 40) / 100,
+            "liquidity_days": draft.int(draft.liquidityDays, fallback: 20),
+            "liquidity_max_pct": draft.double(draft.liquidityMaxPct, fallback: 4) / 100,
             "etf_max_pct": draft.double(draft.etfMaxPct, fallback: 35) / 100,
             "etf_max_positions": draft.int(draft.etfMaxPositions, fallback: 2),
             "etf_risk_scale": draft.double(draft.etfRiskScale, fallback: 0.6),
@@ -347,6 +355,10 @@ private struct SettingsDraft {
     var minR = "1.8"
     var minEV = "66"
     var portfolioRiskBudgetPct = "4"
+    var clusterCorrThreshold = "0.75"
+    var clusterMaxPct = "40"
+    var liquidityDays = "20"
+    var liquidityMaxPct = "4"
     var etfMaxPct = "35"
     var etfMaxPositions = "2"
     var etfRiskScale = "0.6"
@@ -385,6 +397,10 @@ private struct SettingsDraft {
         minR = SettingsDraft.plain(settings.minR)
         minEV = SettingsDraft.plain(settings.minEv)
         portfolioRiskBudgetPct = SettingsDraft.plain(settings.portfolioRiskBudget * 100)
+        clusterCorrThreshold = SettingsDraft.plain(settings.clusterCorrThreshold)
+        clusterMaxPct = SettingsDraft.plain(settings.clusterMaxPct * 100)
+        liquidityDays = "\(settings.liquidityDays)"
+        liquidityMaxPct = SettingsDraft.plain(settings.liquidityMaxPct * 100)
         etfMaxPct = SettingsDraft.plain(settings.etfMaxPct * 100)
         etfMaxPositions = "\(settings.etfMaxPositions)"
         etfRiskScale = SettingsDraft.plain(settings.etfRiskScale)

@@ -230,6 +230,18 @@ type PositionRiskRow struct {
 	RiskSharePct float64  `json:"risk_share_pct"`
 	Beta         *float64 `json:"beta"`
 	LimitLoss    float64  `json:"limit_loss"`
+	AvgAmount    float64  `json:"avg_amount"`
+	LiquidityPct float64  `json:"liquidity_pct"`
+}
+
+// ClusterRow 60 日高相关簇的合并敞口。
+type ClusterRow struct {
+	ID       int      `json:"id"`
+	Symbols  []string `json:"symbols"`
+	Names    []string `json:"names"`
+	Value    float64  `json:"value"`
+	Pct      float64  `json:"pct"`
+	LimitPct float64  `json:"limit_pct"`
 }
 
 // SleeveRow 袖套暴露：股票与 ETF/指数基金分开看。
@@ -244,44 +256,49 @@ type SleeveRow struct {
 
 // PortfolioRisk 买完之后组合长什么样。
 type PortfolioRisk struct {
-	Equity         float64     `json:"equity"`
-	Gross          float64     `json:"gross"`
-	GrossPct       float64     `json:"gross_pct"`
-	CashPct        float64     `json:"cash_pct"`
-	Beta           *float64    `json:"beta"`
-	CorrAvg        *float64    `json:"corr_avg"`
-	CorrMax        *float64    `json:"corr_max"`
-	CorrPair       string      `json:"corr_pair"`
-	Sectors        []SectorRow `json:"sectors"`
-	Sleeves        []SleeveRow `json:"sleeves"`
-	NominalRisk    float64     `json:"nominal_risk"`
-	NominalPct     float64     `json:"nominal_pct"`
-	ActualRisk     float64     `json:"actual_risk"`
-	ActualPct      float64     `json:"actual_pct"`
-	GapRisk        float64     `json:"gap_risk"`
-	GapPct         float64     `json:"gap_pct"`
-	GapScenarioPct float64     `json:"gap_scenario_pct"`
-	StressRows     []StressRow `json:"stress_rows"`
-	Events         []string    `json:"events"`
-	Warnings       []string    `json:"warnings"`
+	Equity         float64      `json:"equity"`
+	Gross          float64      `json:"gross"`
+	GrossPct       float64      `json:"gross_pct"`
+	CashPct        float64      `json:"cash_pct"`
+	Beta           *float64     `json:"beta"`
+	CorrAvg        *float64     `json:"corr_avg"`
+	CorrMax        *float64     `json:"corr_max"`
+	CorrPair       string       `json:"corr_pair"`
+	Sectors        []SectorRow  `json:"sectors"`
+	Sleeves        []SleeveRow  `json:"sleeves"`
+	Clusters       []ClusterRow `json:"clusters"`
+	NominalRisk    float64      `json:"nominal_risk"`
+	NominalPct     float64      `json:"nominal_pct"`
+	ActualRisk     float64      `json:"actual_risk"`
+	ActualPct      float64      `json:"actual_pct"`
+	GapRisk        float64      `json:"gap_risk"`
+	GapPct         float64      `json:"gap_pct"`
+	GapScenarioPct float64      `json:"gap_scenario_pct"`
+	StressRows     []StressRow  `json:"stress_rows"`
+	Events         []string     `json:"events"`
+	Warnings       []string     `json:"warnings"`
 
 	// 风险预算与集中度
-	RiskBudget    float64           `json:"risk_budget"`
-	RiskBudgetPct float64           `json:"risk_budget_pct"`
-	RiskUsedPct   float64           `json:"risk_used_pct"`
-	RiskAvailable float64           `json:"risk_available"`
-	Positions     []PositionRiskRow `json:"positions"`
-	TopWeightPct  float64           `json:"top_weight_pct"`
-	TopName       string            `json:"top_name"`
-	HHI           float64           `json:"hhi"`
-	EffectiveN    float64           `json:"effective_n"`
-	MaxSinglePct  float64           `json:"max_single_pct"`
-	MaxSectorPct  float64           `json:"max_sector_pct"`
-	MaxGrossPct   float64           `json:"max_gross_pct"`
-	CashFloorPct  float64           `json:"cash_floor_pct"`
-	Drawdown      float64           `json:"drawdown"`
-	DDHalfPct     float64           `json:"dd_half_pct"`
-	DDHaltPct     float64           `json:"dd_halt_pct"`
+	RiskBudget           float64           `json:"risk_budget"`
+	RiskBudgetPct        float64           `json:"risk_budget_pct"`
+	RiskUsedPct          float64           `json:"risk_used_pct"`
+	RiskAvailable        float64           `json:"risk_available"`
+	Positions            []PositionRiskRow `json:"positions"`
+	TopWeightPct         float64           `json:"top_weight_pct"`
+	TopName              string            `json:"top_name"`
+	HHI                  float64           `json:"hhi"`
+	EffectiveN           float64           `json:"effective_n"`
+	MaxSinglePct         float64           `json:"max_single_pct"`
+	MaxSectorPct         float64           `json:"max_sector_pct"`
+	MaxGrossPct          float64           `json:"max_gross_pct"`
+	CashFloorPct         float64           `json:"cash_floor_pct"`
+	Drawdown             float64           `json:"drawdown"`
+	DDHalfPct            float64           `json:"dd_half_pct"`
+	DDHaltPct            float64           `json:"dd_halt_pct"`
+	ClusterCorrThreshold float64           `json:"cluster_corr_threshold"`
+	ClusterMaxPct        float64           `json:"cluster_max_pct"`
+	LiquidityDays        int               `json:"liquidity_days"`
+	LiquidityMaxPct      float64           `json:"liquidity_max_pct"`
 }
 
 // Plan 次日操作计划。
@@ -340,6 +357,11 @@ type StrategyHealth struct {
 	HealthScore       float64 `json:"health_score"`
 	Status            string  `json:"status"`
 	Reason            string  `json:"reason"`
+	CIOK              bool    `json:"ci_ok"`
+	ExpectancyLow     float64 `json:"expectancy_low"`
+	ExpectancyHigh    float64 `json:"expectancy_high"`
+	WinRateLow        float64 `json:"win_rate_low"`
+	WinRateHigh       float64 `json:"win_rate_high"`
 }
 
 // Cooled 连续亏损，风险预算临时下调。

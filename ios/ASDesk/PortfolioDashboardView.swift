@@ -17,6 +17,7 @@ struct PortfolioDashboardView: View {
                         overview(risk)
                         budget(risk)
                         sleeves(risk)
+                        clusters(risk)
                         positions(risk)
                         sectors(risk)
                         stress(risk)
@@ -125,6 +126,36 @@ struct PortfolioDashboardView: View {
     }
 
     @ViewBuilder
+    private func clusters(_ risk: PortfolioRisk) -> some View {
+        let rows = risk.clusters ?? []
+        if !rows.isEmpty {
+            SectionCard(title: "高相关簇", subtitle: "\(Int((risk.clusterCorrThreshold ?? 0.75) * 100))% 相关性阈值") {
+                ForEach(rows) { row in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(row.names.joined(separator: " / "))
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text("\(Fmt.pct(row.pct)) / 上限 \(Fmt.pct(row.limitPct))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(row.pct > row.limitPct + 0.1 ? Theme.gold : .secondary)
+                        }
+                        Text(row.symbols.joined(separator: " · "))
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                        ProgressView(value: min(max(row.pct / max(row.limitPct, 0.01), 0), 1))
+                            .tint(row.pct > row.limitPct + 0.1 ? Theme.gold : Theme.accent)
+                    }
+                    .padding(.vertical, 3)
+                }
+                Text("相关性只说明同涨同跌，不代表基本面相同；簇上限按 60 日收益率连通分量近似。")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    @ViewBuilder
     private func positions(_ risk: PortfolioRisk) -> some View {
         let rows = risk.positions ?? []
         if !rows.isEmpty {
@@ -144,6 +175,11 @@ struct PortfolioDashboardView: View {
                             miniStat("占组合", Fmt.pct(row.riskSharePct))
                             miniStat("止损距", Fmt.pct(row.stopDistPct))
                             miniStat("Beta", Fmt.number(row.beta, digits: 2))
+                        }
+                        if let avg = row.avgAmount, avg > 0 {
+                            Text("日均额 \(Fmt.money(avg)) · 持仓占 \(Fmt.pct(row.liquidityPct))")
+                                .font(.caption2)
+                                .foregroundStyle((row.liquidityPct ?? 0) > (risk.liquidityMaxPct ?? 4) + 0.01 ? Theme.gold : .secondary)
                         }
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {

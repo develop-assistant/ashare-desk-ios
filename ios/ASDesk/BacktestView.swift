@@ -94,6 +94,13 @@ struct BacktestView: View {
                 MetricTile(label: "平仓笔数", value: "\(result.closedTrades.count)")
                 MetricTile(label: "胜率", value: Fmt.pct(result.winRate))
             }
+            if result.upCapture != nil || result.downCapture != nil {
+                HStack(spacing: 8) {
+                    MetricTile(label: "上涨捕获", value: Fmt.pct(result.upCapture))
+                    MetricTile(label: "下跌捕获", value: Fmt.pct(result.downCapture),
+                               tint: (result.downCapture ?? 0) > 1 ? Theme.gold : .primary)
+                }
+            }
         }
     }
 

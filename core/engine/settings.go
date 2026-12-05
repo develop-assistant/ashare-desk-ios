@@ -51,13 +51,17 @@ type Settings struct {
 	StrategyDisableLosses int     `json:"strategy_disable_losses"`
 	StrategyCooloffScale  float64 `json:"strategy_cooloff_scale"`
 
-	PortfolioBetaBars   int     `json:"portfolio_beta_bars"`
-	PortfolioCorrBars   int     `json:"portfolio_corr_bars"`
-	PortfolioBetaWarn   float64 `json:"portfolio_beta_warn"`
-	PortfolioCorrWarn   float64 `json:"portfolio_corr_warn"`
-	PortfolioGap        float64 `json:"portfolio_gap"`
-	PortfolioStressWarn float64 `json:"portfolio_stress_warn"`
-	PortfolioRiskBudget float64 `json:"portfolio_risk_budget"`
+	PortfolioBetaBars    int     `json:"portfolio_beta_bars"`
+	PortfolioCorrBars    int     `json:"portfolio_corr_bars"`
+	PortfolioBetaWarn    float64 `json:"portfolio_beta_warn"`
+	PortfolioCorrWarn    float64 `json:"portfolio_corr_warn"`
+	PortfolioGap         float64 `json:"portfolio_gap"`
+	PortfolioStressWarn  float64 `json:"portfolio_stress_warn"`
+	PortfolioRiskBudget  float64 `json:"portfolio_risk_budget"`
+	ClusterCorrThreshold float64 `json:"cluster_corr_threshold"`
+	ClusterMaxPct        float64 `json:"cluster_max_pct"`
+	LiquidityDays        int     `json:"liquidity_days"`
+	LiquidityMaxPct      float64 `json:"liquidity_max_pct"`
 
 	ETFMaxPct       float64 `json:"etf_max_pct"`
 	ETFMaxPositions int     `json:"etf_max_positions"`
@@ -134,13 +138,17 @@ func DefaultSettings() Settings {
 		StrategyDisableLosses: 4,
 		StrategyCooloffScale:  0.5,
 
-		PortfolioBetaBars:   60,
-		PortfolioCorrBars:   60,
-		PortfolioBetaWarn:   1.3,
-		PortfolioCorrWarn:   0.7,
-		PortfolioGap:        0.05,
-		PortfolioStressWarn: 0.08,
-		PortfolioRiskBudget: 0.04,
+		PortfolioBetaBars:    60,
+		PortfolioCorrBars:    60,
+		PortfolioBetaWarn:    1.3,
+		PortfolioCorrWarn:    0.7,
+		PortfolioGap:         0.05,
+		PortfolioStressWarn:  0.08,
+		PortfolioRiskBudget:  0.04,
+		ClusterCorrThreshold: 0.75,
+		ClusterMaxPct:        0.40,
+		LiquidityDays:        20,
+		LiquidityMaxPct:      0.04,
 
 		ETFMaxPct:       0.35,
 		ETFMaxPositions: 2,
@@ -290,6 +298,18 @@ func (s *Settings) normalize() {
 	}
 	if s.PortfolioRiskBudget <= 0 || s.PortfolioRiskBudget > 0.5 {
 		s.PortfolioRiskBudget = d.PortfolioRiskBudget
+	}
+	if s.ClusterCorrThreshold < 0.3 || s.ClusterCorrThreshold > 0.99 {
+		s.ClusterCorrThreshold = d.ClusterCorrThreshold
+	}
+	if s.ClusterMaxPct <= 0 || s.ClusterMaxPct > 1 {
+		s.ClusterMaxPct = d.ClusterMaxPct
+	}
+	if s.LiquidityDays < 5 || s.LiquidityDays > 120 {
+		s.LiquidityDays = d.LiquidityDays
+	}
+	if s.LiquidityMaxPct <= 0 || s.LiquidityMaxPct > 0.2 {
+		s.LiquidityMaxPct = d.LiquidityMaxPct
 	}
 	if s.ETFMaxPct <= 0 || s.ETFMaxPct > 1 {
 		s.ETFMaxPct = d.ETFMaxPct

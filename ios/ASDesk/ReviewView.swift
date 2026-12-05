@@ -68,6 +68,14 @@ struct ReviewView: View {
                             mini("一致性", Fmt.pct(row.consistency))
                             mini("衰减", String(format: "%+.2f", row.decay))
                         }
+                        if row.ciOk == true,
+                           let el = row.expectancyLow, let eh = row.expectancyHigh,
+                           let wl = row.winRateLow, let wh = row.winRateHigh {
+                            Text(String(format: "自助法 95%% CI：单笔期望 %+.2f ~ %+.2f，胜率 %.0f%% ~ %.0f%%",
+                                        el, eh, wl * 100, wh * 100))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                         Text(row.reason)
                             .font(.caption2)
                             .foregroundStyle(row.status == "healthy" ? .secondary : Theme.gold)

@@ -38,6 +38,10 @@ struct Settings: Codable {
     var minR: Double
     var minEv: Double
     var portfolioRiskBudget: Double
+    var clusterCorrThreshold: Double
+    var clusterMaxPct: Double
+    var liquidityDays: Int
+    var liquidityMaxPct: Double
     var etfMaxPct: Double
     var etfMaxPositions: Int
     var etfRiskScale: Double
@@ -257,7 +261,18 @@ struct PositionRiskRow: Codable, Identifiable {
     var riskSharePct: Double
     var beta: Double?
     var limitLoss: Double
+    var avgAmount: Double?
+    var liquidityPct: Double?
     var id: String { "\(kind)-\(symbol)" }
+}
+
+struct ClusterRow: Codable, Identifiable {
+    var id: Int
+    var symbols: [String]
+    var names: [String]
+    var value: Double
+    var pct: Double
+    var limitPct: Double
 }
 
 struct SleeveRow: Codable, Identifiable {
@@ -281,6 +296,7 @@ struct PortfolioRisk: Codable {
     var corrPair: String?
     var sectors: [SectorRow]?
     var sleeves: [SleeveRow]?
+    var clusters: [ClusterRow]?
     var nominalRisk: Double?
     var nominalPct: Double?
     var actualRisk: Double?
@@ -307,6 +323,10 @@ struct PortfolioRisk: Codable {
     var drawdown: Double?
     var ddHalfPct: Double?
     var ddHaltPct: Double?
+    var clusterCorrThreshold: Double?
+    var clusterMaxPct: Double?
+    var liquidityDays: Int?
+    var liquidityMaxPct: Double?
 }
 
 struct MarketState: Codable {
@@ -432,6 +452,11 @@ struct StrategyHealth: Codable, Identifiable {
     var healthScore: Double
     var status: String
     var reason: String
+    var ciOk: Bool?
+    var expectancyLow: Double?
+    var expectancyHigh: Double?
+    var winRateLow: Double?
+    var winRateHigh: Double?
     var id: String { strategy }
 
     var statusLabel: String {
@@ -631,6 +656,8 @@ struct BacktestResult: Codable {
     var benchmarkReturn: Double
     var unfilled: [UnfilledOrder]?
     var oos: OOSReport?
+    var upCapture: Double?
+    var downCapture: Double?
 
     var returnPct: Double { startCash > 0 ? finalEquity / startCash - 1 : 0 }
     var closedTrades: [Trade] { (trades ?? []).filter { $0.side == "SELL" && $0.pnl != nil } }

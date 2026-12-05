@@ -223,7 +223,10 @@ EV = (1 - weight) × base + weight × 历史分
 - 已选数量达到 `top_n`（默认 3）或 `max_new_per_day`（默认 2）；
 - 持仓只数达到 `max_positions`（默认 5）；
 - 加上这笔后总仓位超过 `max_gross`（默认 75%）；
-- 加上这笔后板块仓位超过 `max_sector`（默认 30%）。
+- 加上这笔后板块仓位超过 `max_sector`（默认 30%）；
+- 单票计划金额超过 `liquidity_days` 平均成交额 × `liquidity_max_pct`（默认 20 日均额 4%）；
+- 股票加入后，同一 60 日高相关簇合计超过 `cluster_max_pct`（默认 40%）；
+- ETF 袖套超过 `etf_max_pct` 或 `etf_max_positions`。
 
 ---
 
@@ -578,6 +581,7 @@ weight        = count / (count + priorTrades)
 - **衰减**：最近窗口期望 − 全历史期望；
 - **一致性**：把交易按时间切成最多 4 段，正期望段数占比；
 - **健康分**：综合最近胜率、一致性和衰减，小样本向 50 分收缩；
+- **置信区间**：样本 ≥ 5 笔时，对单笔期望和胜率做 2000 次自助法重采样，给出 95% 区间；
 - **状态**：`insufficient`（样本少）、`healthy`、`watch`、`decaying`、`cooloff`、`disabled`。
 
 健康度只提示“降权/观察”，不会自动放宽止损或修改策略参数。
@@ -658,6 +662,10 @@ weight        = count / (count + priorTrades)
 | `portfolio_gap` | 0.05 | 跳空压力测试幅度 |
 | `portfolio_stress_warn` | 0.08 | 跌停情景亏损预警 |
 | `portfolio_risk_budget` | 0.04 | 组合名义止损风险预算（占权益） |
+| `cluster_corr_threshold` | 0.75 | 高相关簇的 60 日相关系数阈值 |
+| `cluster_max_pct` | 0.40 | 单个高相关簇的最高权益占比 |
+| `liquidity_days` | 20 | 流动性均额回看天数 |
+| `liquidity_max_pct` | 0.04 | 单票持仓占平均成交额上限 |
 | `etf_max_pct` | 0.35 | ETF/指数袖套最高仓位 |
 | `etf_max_positions` | 2 | ETF/指数袖套最多持仓只数 |
 | `etf_risk_scale` | 0.6 | ETF 策略风险预算系数 |
@@ -697,6 +705,8 @@ weight        = count / (count + priorTrades)
 - 先卖后买。
 
 样本外验证默认把区间按 70/30 切分，两段独立开仓回放。样本外保留指标历史，只从切分日之后评估；收益保留率过低或样本外夏普为负时标记退化。它不是参数拟合，只验证规则在不同行情阶段的稳定性。
+
+上涨/下跌捕获率按策略和沪深300的共同交易日计算：上涨捕获 = 策略上涨日收益之和 ÷ 基准上涨日收益之和；下跌捕获 = 策略下跌日亏损绝对值之和 ÷ 基准下跌日亏损绝对值之和。下跌捕获越低，防守越好。
 
 回测仍然是**研究工具**：
 

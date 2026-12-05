@@ -253,6 +253,20 @@ struct PlanView: View {
                     }
                 }
             }
+            if let clusters = risk.clusters, !clusters.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("高相关簇").font(.caption).foregroundStyle(.secondary)
+                    ForEach(clusters.prefix(3)) { row in
+                        HStack {
+                            Text(row.names.joined(separator: "/")).font(.caption2)
+                            Spacer()
+                            Text("\(Fmt.pct(row.pct)) / \(Fmt.pct(row.limitPct))")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(row.pct > row.limitPct + 0.1 ? Theme.gold : .secondary)
+                        }
+                    }
+                }
+            }
             if let positions = risk.positions, !positions.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("单票风险贡献").font(.caption).foregroundStyle(.secondary)

@@ -22,6 +22,8 @@ type BacktestResult struct {
 	BenchmarkReturn float64       `json:"benchmark_return"`
 	Unfilled        []Unfilled    `json:"unfilled"`
 	OOS             *OOSReport    `json:"oos,omitempty"`
+	UpCapture       *float64      `json:"up_capture"`
+	DownCapture     *float64      `json:"down_capture"`
 }
 
 // Unfilled 回测结束时仍未成交的挂单。
@@ -511,6 +513,7 @@ func simulate(frames map[string]*Frame, index *Frame, s Settings, start, end str
 		finalEquity = curve[len(curve)-1].Equity
 	}
 	benchmarkReturn, benchmarkCurve := benchmarkCurve(indexReady, dates, s.Capital)
+	upCapture, downCapture := captureRatios(curve, benchmarkCurve)
 	unfilled := []Unfilled{}
 	for _, order := range append(append([]Order{}, pendingExits...), pendingEntries...) {
 		unfilled = append(unfilled, Unfilled{
@@ -522,7 +525,61 @@ func simulate(frames map[string]*Frame, index *Frame, s Settings, start, end str
 		StartCash: s.Capital, FinalEquity: finalEquity, MaxDrawdown: maxDD,
 		Trades: trades, EquityCurve: curve, BenchmarkCurve: benchmarkCurve,
 		BenchmarkReturn: benchmarkReturn, Unfilled: unfilled,
+		UpCapture: upCapture, DownCapture: downCapture,
 	}
+}
+
+// captureRatios 计算相对基准的上涨/下跌捕获率。分母不足时返回 nil。
+func captureRatios(equity, benchmark []EquityPoint) (*float64, *float64) {
+	if len(equity) < 2 || len(benchmark) < 2 {
+		return nil, nil
+	}
+	eqByDate := map[string]float64{}
+	for _, p := range equity {
+		if p.Equity > 0 {
+			eqByDate[p.Date] = p.Equity
+		}
+	}
+	bmByDate := map[string]float64{}
+	for _, p := range benchmark {
+		if p.Equity > 0 {
+			bmByDate[p.Date] = p.Equity
+		}
+	}
+	dates := []string{}
+	for d := range eqByDate {
+		if _, ok := bmByDate[d]; ok {
+			dates = append(dates, d)
+		}
+	}
+	if len(dates) < 3 {
+		return nil, nil
+	}
+	sort.Strings(dates)
+	upStrategy, upBenchmark := 0.0, 0.0
+	downStrategy, downBenchmark := 0.0, 0.0
+	for i := 1; i < len(dates); i++ {
+		prevD, curD := dates[i-1], dates[i]
+		sr := eqByDate[curD]/eqByDate[prevD] - 1
+		br := bmByDate[curD]/bmByDate[prevD] - 1
+		if br > 0 {
+			upStrategy += sr
+			upBenchmark += br
+		} else if br < 0 {
+			downStrategy += sr
+			downBenchmark += br
+		}
+	}
+	var up, down *float64
+	if upBenchmark > 0 {
+		v := upStrategy / upBenchmark
+		up = &v
+	}
+	if downBenchmark < 0 {
+		v := math.Abs(downStrategy) / math.Abs(downBenchmark)
+		down = &v
+	}
+	return up, down
 }
 
 // BacktestWindow 样本内/样本外区间的摘要。
