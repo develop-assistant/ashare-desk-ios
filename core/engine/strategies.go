@@ -414,6 +414,7 @@ func BestSignal(f *Frame, symbol, name, sector string, market MarketState) *Sign
 	if best.Score < 70 {
 		return nil
 	}
+	best.Sleeve = SleeveStock
 	return best
 }
 

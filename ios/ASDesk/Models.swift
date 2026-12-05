@@ -8,6 +8,7 @@ struct Watch: Codable, Identifiable, Hashable {
     let name: String
     let exchange: String
     let sector: String
+    var sleeve: String?
     var id: String { symbol }
 
     var exchangeLabel: String {
@@ -37,6 +38,9 @@ struct Settings: Codable {
     var minR: Double
     var minEv: Double
     var portfolioRiskBudget: Double
+    var etfMaxPct: Double
+    var etfMaxPositions: Int
+    var etfRiskScale: Double
     var topN: Int
     var ddHalf: Double
     var ddHalt: Double
@@ -212,6 +216,7 @@ struct Order: Codable, Identifiable {
     var stopAfter: Double
     var exitKind: String
     var riskNote: String
+    var sleeve: String?
     var id: String { "\(side)-\(symbol)-\(qty)" }
 
     var rMultiple: Double {

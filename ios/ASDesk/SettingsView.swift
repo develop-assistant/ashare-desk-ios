@@ -52,10 +52,13 @@ struct SettingsView: View {
 
                 Section {
                     numberRow("组合风险预算", text: $draft.portfolioRiskBudgetPct, suffix: "%")
+                    numberRow("ETF 袖套上限", text: $draft.etfMaxPct, suffix: "%")
+                    numberRow("ETF 最多持仓", text: $draft.etfMaxPositions, suffix: "只")
+                    numberRow("ETF 风险系数", text: $draft.etfRiskScale, suffix: "")
                 } header: {
-                    Text("组合风险")
+                    Text("组合与袖套")
                 } footer: {
-                    Text("组合风险预算按所有持仓止损到现价的名义风险计算。")
+                    Text("组合风险预算按所有持仓止损到现价的名义风险计算。ETF/指数袖套独立于个股，使用趋势跟随和回撤再平衡。")
                 }
 
                 Section {
@@ -241,6 +244,9 @@ struct SettingsView: View {
             "min_r": draft.double(draft.minR, fallback: 1.8),
             "min_ev": draft.double(draft.minEV, fallback: 66),
             "portfolio_risk_budget": draft.double(draft.portfolioRiskBudgetPct, fallback: 4) / 100,
+            "etf_max_pct": draft.double(draft.etfMaxPct, fallback: 35) / 100,
+            "etf_max_positions": draft.int(draft.etfMaxPositions, fallback: 2),
+            "etf_risk_scale": draft.double(draft.etfRiskScale, fallback: 0.6),
             "max_gap": draft.double(draft.maxGapPct, fallback: 1.5) / 100,
             "stale_days": draft.int(draft.staleDays, fallback: 7),
             "time_stop_days": draft.int(draft.timeStopDays, fallback: 12),
@@ -341,6 +347,9 @@ private struct SettingsDraft {
     var minR = "1.8"
     var minEV = "66"
     var portfolioRiskBudgetPct = "4"
+    var etfMaxPct = "35"
+    var etfMaxPositions = "2"
+    var etfRiskScale = "0.6"
     var maxGapPct = "1.5"
     var staleDays = "7"
     var timeStopDays = "12"
@@ -376,6 +385,9 @@ private struct SettingsDraft {
         minR = SettingsDraft.plain(settings.minR)
         minEV = SettingsDraft.plain(settings.minEv)
         portfolioRiskBudgetPct = SettingsDraft.plain(settings.portfolioRiskBudget * 100)
+        etfMaxPct = SettingsDraft.plain(settings.etfMaxPct * 100)
+        etfMaxPositions = "\(settings.etfMaxPositions)"
+        etfRiskScale = SettingsDraft.plain(settings.etfRiskScale)
         maxGapPct = SettingsDraft.plain(settings.maxGap * 100)
         staleDays = "\(settings.staleDays)"
         timeStopDays = "\(settings.timeStopDays)"

@@ -166,6 +166,18 @@ A 股按北京时间（UTC+8）运行。iOS 上的 Go 运行时会把 `time.Loca
 - 大盘下跌或只允许情绪单时，剔除 `trend`；
 - 最终分数 < 70 直接丢弃（当前策略分数均高于该阈值，主要是防御性检查）。
 
+### 4.7 ETF/指数袖套
+
+`SleeveOf` 把代码识别为 `stock` 或 `etf`。场内基金不使用上面的个股策略，而是：
+
+- `etf_trend`：收盘在 60 日线上方、20 日线在 60 日线上方、20 日动量为正、未明显偏离均线；
+- `etf_rebalance`：长期趋势未破，短期从 60 日高点回撤 5%–18%，RSI 回到低位并出现止跌阳线；
+- 大盘下跌时不生成 `etf_trend`；只允许情绪单时只保留 `etf_rebalance`；
+- 止损距离按 ATR 计算，并夹在 `min_stop_pct` / `max_stop_pct` 内；
+- 袖套独立受 `etf_max_pct`、`etf_max_positions`、`etf_risk_scale` 约束。
+
+ETF 的 T+0/T+1、整手和免印花税/过户费仍由 `rules.go` 统一处理。
+
 ---
 
 ## 5. 买入硬过滤与赢面
@@ -646,6 +658,9 @@ weight        = count / (count + priorTrades)
 | `portfolio_gap` | 0.05 | 跳空压力测试幅度 |
 | `portfolio_stress_warn` | 0.08 | 跌停情景亏损预警 |
 | `portfolio_risk_budget` | 0.04 | 组合名义止损风险预算（占权益） |
+| `etf_max_pct` | 0.35 | ETF/指数袖套最高仓位 |
+| `etf_max_positions` | 2 | ETF/指数袖套最多持仓只数 |
+| `etf_risk_scale` | 0.6 | ETF 策略风险预算系数 |
 | `screen_days` | 250 | 筛选回看天数 |
 | `screen_min_history` | 500 | 最少历史 K 线 |
 | `screen_min_listing_days` | 730 | 最少上市天数 |

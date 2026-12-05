@@ -266,7 +266,7 @@ func (d *Desk) PortfolioDashboard(refresh bool) (PortfolioRisk, string, error) {
 		for _, pos := range positions {
 			watchlist = append(watchlist, Watch{
 				Symbol: pos.Symbol, Name: pos.Name, Sector: pos.Sector,
-				Exchange: InferExchange(pos.Symbol),
+				Exchange: InferExchange(pos.Symbol), Sleeve: SleeveOf(pos.Symbol, pos.Name),
 			})
 		}
 		bars := maxInt(200, s.PortfolioBetaBars+120)

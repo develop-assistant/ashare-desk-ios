@@ -66,7 +66,7 @@ func PlanExits(frames map[string]*Frame, positions []Position, s Settings) []Ord
 			Symbol: pos.Symbol, Name: pos.Name, Side: "SELL", Qty: pos.Qty,
 			RefPrice: round2(price), Stop: pos.Stop, Target: pos.Target,
 			Strategy: pos.Strategy, Sector: pos.Sector,
-			Stage: StrategyLabel(pos.Strategy),
+			Stage: StrategyLabel(pos.Strategy), Sleeve: SleeveOf(pos.Symbol, pos.Name),
 		}
 		if price <= pos.Stop {
 			full.Reason = fmt.Sprintf("收盘 %.2f 触及止损 %.2f", price, pos.Stop)
@@ -92,6 +92,25 @@ func PlanExits(frames map[string]*Frame, positions []Position, s Settings) []Ord
 			full.ExitKind = "range"
 			orders = append(orders, full)
 			continue
+		}
+		if pos.Strategy == "etf_trend" {
+			ma20 := f.At("MA20", idx)
+			ma60 := f.At("MA60", idx)
+			if Valid(ma20) && Valid(ma60) && price < ma60 && ma20 < ma60 {
+				full.Reason = "ETF 跌破60日线且20日线转弱，趋势袖套离场"
+				full.ExitKind = "etf_trend"
+				orders = append(orders, full)
+				continue
+			}
+		}
+		if pos.Strategy == "etf_rebalance" {
+			ma20 := f.At("MA20", idx)
+			if Valid(ma20) && price >= ma20 {
+				full.Reason = "ETF 回到20日线，再平衡袖套完成一轮，落袋"
+				full.ExitKind = "etf_rebalance"
+				orders = append(orders, full)
+				continue
+			}
 		}
 		held := barsHeld(f, pos.OpenedOn)
 		if pos.Strategy == "panic" && held >= s.PanicHoldDays && price < pos.Target {

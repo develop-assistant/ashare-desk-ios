@@ -217,19 +217,25 @@ func Decide(args DecideArgs) DecideResult {
 			if len(eventItems) > 0 {
 				eventNotes = append(eventNotes, fmt.Sprintf("%s(%s) 事件提示：%s，自行确认影响", name, symbol, eventItems[0].Title))
 			}
-			sig := BestSignal(frame, symbol, name, sector, market)
+			sleeve := SleeveOf(symbol, name)
+			var sig *Signal
+			if sleeve == SleeveETF {
+				sig = BestETFSignal(frame, symbol, name, sector, market, settings)
+			} else {
+				sig = BestSignal(frame, symbol, name, sector, market)
+			}
 			if sig == nil {
 				continue
 			}
-			if market.Trend == "downtrend" && sig.Strategy == "trend" {
+			if market.Trend == "downtrend" && (sig.Strategy == "trend" || sig.Strategy == "etf_trend") {
 				blocked = append(blocked, fmt.Sprintf("%s(%s) 指数空头，不做趋势突破", name, symbol))
 				continue
 			}
-			if market.PanicOnly && sig.Strategy != "panic" {
-				blocked = append(blocked, fmt.Sprintf("%s(%s) 指数只放开情绪修复", name, symbol))
+			if market.PanicOnly && sig.Strategy != "panic" && sig.Strategy != "etf_rebalance" {
+				blocked = append(blocked, fmt.Sprintf("%s(%s) 指数只放开情绪修复和 ETF 再平衡", name, symbol))
 				continue
 			}
-			if external.BlockProTrend && (sig.Strategy == "trend" || sig.Strategy == "swing" || sig.Strategy == "range") {
+			if external.BlockProTrend && (sig.Strategy == "trend" || sig.Strategy == "swing" || sig.Strategy == "range" || sig.Strategy == "etf_trend") {
 				blocked = append(blocked, fmt.Sprintf("%s(%s) 外盘走弱，放弃%s", name, symbol, sig.Stage))
 				continue
 			}

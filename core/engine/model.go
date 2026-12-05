@@ -19,6 +19,7 @@ type Watch struct {
 	Name     string `json:"name"`
 	Exchange string `json:"exchange"`
 	Sector   string `json:"sector"`
+	Sleeve   string `json:"sleeve,omitempty"`
 }
 
 // Signal 策略产出的买点。条件共振成立才会出现，不做模糊打分。
@@ -33,6 +34,7 @@ type Signal struct {
 	Target   float64 `json:"target"`
 	Reason   string  `json:"reason"`
 	Sector   string  `json:"sector"`
+	Sleeve   string  `json:"sleeve,omitempty"`
 }
 
 // Order 一张计划单。只描述“如果开盘条件满足该怎么做”，不是券商委托。
@@ -54,6 +56,7 @@ type Order struct {
 	StopAfter   float64 `json:"stop_after"`
 	ExitKind    string  `json:"exit_kind"`
 	RiskNote    string  `json:"risk_note"`
+	Sleeve      string  `json:"sleeve,omitempty"`
 }
 
 // Position 账本持仓。
@@ -347,12 +350,14 @@ func (s StrategyStats) Disabled() bool { return s.Status == "disabled" }
 
 // StrategyName 策略中文名。
 var StrategyName = map[string]string{
-	"trend":  "趋势突破",
-	"swing":  "回踩均线",
-	"wash":   "洗盘确认",
-	"panic":  "情绪修复",
-	"range":  "区间低吸",
-	"manual": "手工记账",
+	"trend":         "趋势突破",
+	"swing":         "回踩均线",
+	"wash":          "洗盘确认",
+	"panic":         "情绪修复",
+	"range":         "区间低吸",
+	"etf_trend":     "ETF趋势",
+	"etf_rebalance": "指数再平衡",
+	"manual":        "手工记账",
 }
 
 // StrategyLabel 返回策略中文名，缺省回退到代码。

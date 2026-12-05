@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"math"
+	"strings"
 )
 
 func historyScore(stat StrategyStats) float64 {
@@ -88,6 +89,9 @@ func riskFraction(ev float64, s Settings, strategy string) float64 {
 	if strategy == "panic" {
 		return s.RiskLow
 	}
+	if strings.HasPrefix(strategy, "etf_") {
+		return math.Min(base, s.RiskMid) * s.ETFRiskScale
+	}
 	if strategy == "range" || strategy == "wash" {
 		return math.Min(base, s.RiskMid)
 	}
@@ -137,6 +141,7 @@ func SizeOrder(sig Signal, equity, cash float64, s Settings, riskScale float64, 
 		RiskCash:    round2(float64(qty) * perShare),
 		PositionPct: round2(notional / equity * 100),
 		EV:          0, Sector: sig.Sector, Stage: sig.Stage,
+		Sleeve: SleeveOf(sig.Symbol, sig.Name),
 	}, ""
 }
 
@@ -162,6 +167,8 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 	}
 	sectorValue := map[string]float64{}
 	gross := 0.0
+	etfValue := 0.0
+	etfCount := 0
 	for _, p := range active {
 		price := p.LastPrice
 		if price <= 0 {
@@ -170,6 +177,10 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 		value := price * float64(p.Qty)
 		gross += value
 		sectorValue[p.Sector] += value
+		if SleeveOf(p.Symbol, p.Name) == SleeveETF {
+			etfValue += value
+			etfCount++
+		}
 	}
 	stats := StrategyMap(trades, s)
 	type rankedItem struct {
@@ -214,7 +225,12 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 			blocked = append(blocked, label+" 赢面 "+itoa(int(math.Round(ev)))+" 低于 "+itoa(int(math.Round(s.MinEV))))
 			continue
 		}
-		if seenSectors[sig.Sector] {
+		sectorKey := sig.Sector
+		isETF := SleeveOf(sig.Symbol, sig.Name) == SleeveETF
+		if isETF {
+			sectorKey = "ETF/" + sig.Sector
+		}
+		if seenSectors[sectorKey] {
 			blocked = append(blocked, label+" 同板块已有更高赢面的票")
 			continue
 		}
@@ -244,6 +260,14 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 			blocked = append(blocked, label+" 加上之后总仓位超过 "+percent0(s.MaxGross))
 			continue
 		}
+		if isETF && equity > 0 && (etfValue+notional)/equity > s.ETFMaxPct {
+			blocked = append(blocked, label+" ETF/指数袖套超过 "+percent0(s.ETFMaxPct)+" 上限")
+			continue
+		}
+		if isETF && etfCount+1 > s.ETFMaxPositions {
+			blocked = append(blocked, label+" ETF/指数袖套最多 "+itoa(s.ETFMaxPositions)+" 只")
+			continue
+		}
 		sectorAfter := sectorValue[sig.Sector] + notional
 		if equity > 0 && sectorAfter/equity > s.MaxSector {
 			blocked = append(blocked, label+" 板块仓位超过 "+percent0(s.MaxSector))
@@ -251,9 +275,13 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 		}
 		order.EV = math.Round(ev*10) / 10 // 保留一位小数
 		entries = append(entries, *order)
-		seenSectors[sig.Sector] = true
+		seenSectors[sectorKey] = true
 		sectorValue[sig.Sector] = sectorAfter
 		gross += notional
+		if isETF {
+			etfValue += notional
+			etfCount++
+		}
 		reserved += notional + TradingCostFor("BUY", order.Symbol, order.RefPrice, order.Qty, s)
 	}
 	return entries, blocked
