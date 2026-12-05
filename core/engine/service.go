@@ -242,6 +242,7 @@ func (d *Desk) RunBacktest(years float64, start, end string, refresh bool) (Back
 		return BacktestResult{}, "", fmt.Errorf("%s", detail)
 	}
 	result := Simulate(frames, index, s, start, end)
+	result.OOS = SimulateOOS(frames, index, s, start, end, 0.7)
 	text := FormatBacktest(result)
 	if len(errors) > 0 {
 		text += "\n跳过：" + joinStr(errors, "；")

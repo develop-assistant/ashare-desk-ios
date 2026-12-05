@@ -321,6 +321,24 @@ type StrategyStats struct {
 	Reason        string   `json:"reason"`
 }
 
+// StrategyHealth 策略健康度：不只看到全历史，还看最近窗口、衰减和一致性。
+type StrategyHealth struct {
+	Strategy          string  `json:"strategy"`
+	Name              string  `json:"name"`
+	Count             int     `json:"count"`
+	SampleOK          bool    `json:"sample_ok"`
+	OverallWinRate    float64 `json:"overall_win_rate"`
+	OverallExpectancy float64 `json:"overall_expectancy"`
+	RecentCount       int     `json:"recent_count"`
+	RecentWinRate     float64 `json:"recent_win_rate"`
+	RecentExpectancy  float64 `json:"recent_expectancy"`
+	Decay             float64 `json:"decay"`
+	Consistency       float64 `json:"consistency"`
+	HealthScore       float64 `json:"health_score"`
+	Status            string  `json:"status"`
+	Reason            string  `json:"reason"`
+}
+
 // Cooled 连续亏损，风险预算临时下调。
 func (s StrategyStats) Cooled() bool { return s.Status == "cooloff" }
 

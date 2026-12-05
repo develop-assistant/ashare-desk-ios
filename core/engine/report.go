@@ -357,6 +357,25 @@ func FormatBacktest(result BacktestResult) string {
 				row.Start, row.End, row.Return*100, row.MaxDrawdown*100, row.Trades))
 		}
 	}
+	if result.OOS != nil {
+		lines = append(lines, "", "【样本外验证】切分日 "+result.OOS.SplitDate)
+		lines = append(lines, fmt.Sprintf("- 样本内 %s ~ %s：收益 %+.1f%%，回撤 %.1f%%，平仓 %d 笔，胜率 %.0f%%",
+			result.OOS.InSample.Start, result.OOS.InSample.End,
+			result.OOS.InSample.Return*100, result.OOS.InSample.MaxDrawdown*100,
+			result.OOS.InSample.Trades, result.OOS.InSample.WinRate*100))
+		lines = append(lines, fmt.Sprintf("- 样本外 %s ~ %s：收益 %+.1f%%，回撤 %.1f%%，平仓 %d 笔，胜率 %.0f%%",
+			result.OOS.OutOfSample.Start, result.OOS.OutOfSample.End,
+			result.OOS.OutOfSample.Return*100, result.OOS.OutOfSample.MaxDrawdown*100,
+			result.OOS.OutOfSample.Trades, result.OOS.OutOfSample.WinRate*100))
+		if result.OOS.Efficiency != 0 {
+			lines = append(lines, fmt.Sprintf("- 样本外/样本内收益保留率 %.2f", result.OOS.Efficiency))
+		}
+		if result.OOS.Degraded {
+			lines = append(lines, "⚠️ "+result.OOS.Note)
+		} else {
+			lines = append(lines, result.OOS.Note)
+		}
+	}
 	if len(result.Unfilled) > 0 {
 		lines = append(lines, "", fmt.Sprintf("回测结束时仍有 %d 笔挂单未成交（停牌/跌停排队）。", len(result.Unfilled)))
 	}

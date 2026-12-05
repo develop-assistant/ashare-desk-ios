@@ -17,6 +17,7 @@ struct BacktestView: View {
                     inputs
                     if let result = model.backtest {
                         metrics(result)
+                        if let oos = result.oos { oosSection(oos) }
                         curve(result)
                         trades(result)
                         unfilled(result)
@@ -93,6 +94,63 @@ struct BacktestView: View {
                 MetricTile(label: "平仓笔数", value: "\(result.closedTrades.count)")
                 MetricTile(label: "胜率", value: Fmt.pct(result.winRate))
             }
+        }
+    }
+
+    private func oosSection(_ oos: OOSReport) -> some View {
+        SectionCard(title: "样本外验证", subtitle: "切分日 \(oos.splitDate)") {
+            windowRow(oos.inSample, tint: Theme.accent)
+            Divider()
+            windowRow(oos.outOfSample, tint: oos.degraded ? Theme.gold : Theme.down)
+            HStack {
+                Text("样本外/样本内收益保留率")
+                Spacer()
+                Text(String(format: "%.2f", oos.efficiency))
+                    .font(.caption.monospacedDigit())
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            Label(oos.note, systemImage: oos.degraded ? "exclamationmark.triangle.fill" : "checkmark.seal")
+                .font(.caption)
+                .foregroundStyle(oos.degraded ? Theme.gold : .secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("切分后两段独立开仓，样本外保留指标历史。它不是参数拟合，只验证规则在不同阶段的稳定性。")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private func windowRow(_ window: BacktestWindow, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text(window.label).font(.subheadline.weight(.semibold))
+                Text("\(window.start) ~ \(window.end)").font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                Text(Fmt.signedPct(window.returnPct))
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(Fmt.pnlColor(window.returnPct))
+            }
+            HStack(spacing: 12) {
+                miniStat("回撤", Fmt.pct(window.maxDrawdown))
+                miniStat("夏普", Fmt.number(window.sharpe, digits: 2))
+                miniStat("平仓", "\(window.trades) 笔")
+                miniStat("胜率", Fmt.pct(window.winRate))
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.secondary.opacity(0.12))
+                    Capsule().fill(tint)
+                        .frame(width: geo.size.width * min(max(abs(window.returnPct) / 0.3, 0.02), 1))
+                }
+            }
+            .frame(height: 4)
+        }
+    }
+
+    private func miniStat(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label).font(.caption2).foregroundStyle(.secondary)
+            Text(value).font(.caption.monospacedDigit())
         }
     }
 

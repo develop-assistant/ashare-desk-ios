@@ -155,11 +155,12 @@ func AttachAI(plan Plan, s Settings) Plan {
 
 // ReviewSummary 给界面用的复盘指标。
 type ReviewSummary struct {
-	Closed   int             `json:"closed"`
-	WinRate  float64         `json:"win_rate"`
-	TotalPnL float64         `json:"total_pnl"`
-	Rows     []StrategyStats `json:"rows"`
-	Text     string          `json:"text"`
+	Closed   int              `json:"closed"`
+	WinRate  float64          `json:"win_rate"`
+	TotalPnL float64          `json:"total_pnl"`
+	Rows     []StrategyStats  `json:"rows"`
+	Health   []StrategyHealth `json:"health"`
+	Text     string           `json:"text"`
 }
 
 // BuildReview 汇总交易复盘。
@@ -183,7 +184,8 @@ func BuildReview(store *Store, s Settings) ReviewSummary {
 	}
 	return ReviewSummary{
 		Closed: len(closed), WinRate: winRate, TotalPnL: round2(total),
-		Rows: StrategyTable(trades, s), Text: LocalReview(trades, s.MinSample, s),
+		Rows: StrategyTable(trades, s), Health: BuildStrategyHealth(trades, s),
+		Text: LocalReview(trades, s.MinSample, s),
 	}
 }
 

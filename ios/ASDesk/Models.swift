@@ -412,11 +412,41 @@ struct StrategyStats: Codable, Identifiable {
     }
 }
 
+struct StrategyHealth: Codable, Identifiable {
+    var strategy: String
+    var name: String
+    var count: Int
+    var sampleOk: Bool
+    var overallWinRate: Double
+    var overallExpectancy: Double
+    var recentCount: Int
+    var recentWinRate: Double
+    var recentExpectancy: Double
+    var decay: Double
+    var consistency: Double
+    var healthScore: Double
+    var status: String
+    var reason: String
+    var id: String { strategy }
+
+    var statusLabel: String {
+        switch status {
+        case "disabled": return "停用"
+        case "cooloff": return "冷却"
+        case "decaying": return "衰减"
+        case "watch": return "观察"
+        case "insufficient": return "样本少"
+        default: return "健康"
+        }
+    }
+}
+
 struct ReviewSummary: Codable {
     var closed: Int
     var winRate: Double
     var totalPnl: Double
     var rows: [StrategyStats]?
+    var health: [StrategyHealth]?
     var text: String
 }
 
@@ -554,6 +584,38 @@ struct UnfilledOrder: Codable, Identifiable {
     var id: String { "\(side)-\(symbol)" }
 }
 
+struct BacktestWindow: Codable {
+    var label: String
+    var start: String
+    var end: String
+    var startCash: Double
+    var finalEquity: Double
+    var returnPct: Double
+    var annualized: Double?
+    var maxDrawdown: Double
+    var sharpe: Double?
+    var calmar: Double?
+    var trades: Int
+    var winRate: Double
+    var profitFactor: Double?
+    var benchmarkReturn: Double
+
+    enum CodingKeys: String, CodingKey {
+        case label, start, end, startCash, finalEquity
+        case returnPct = "return"
+        case annualized, maxDrawdown, sharpe, calmar, trades, winRate, profitFactor, benchmarkReturn
+    }
+}
+
+struct OOSReport: Codable {
+    var splitDate: String
+    var inSample: BacktestWindow
+    var outOfSample: BacktestWindow
+    var efficiency: Double
+    var degraded: Bool
+    var note: String
+}
+
 struct BacktestResult: Codable {
     var startCash: Double
     var finalEquity: Double
@@ -563,6 +625,7 @@ struct BacktestResult: Codable {
     var benchmarkCurve: [EquityPoint]?
     var benchmarkReturn: Double
     var unfilled: [UnfilledOrder]?
+    var oos: OOSReport?
 
     var returnPct: Double { startCash > 0 ? finalEquity / startCash - 1 : 0 }
     var closedTrades: [Trade] { (trades ?? []).filter { $0.side == "SELL" && $0.pnl != nil } }

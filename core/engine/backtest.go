@@ -21,6 +21,7 @@ type BacktestResult struct {
 	BenchmarkCurve  []EquityPoint `json:"benchmark_curve"`
 	BenchmarkReturn float64       `json:"benchmark_return"`
 	Unfilled        []Unfilled    `json:"unfilled"`
+	OOS             *OOSReport    `json:"oos,omitempty"`
 }
 
 // Unfilled 回测结束时仍未成交的挂单。
@@ -377,6 +378,12 @@ func fillOpen(day time.Time, frames map[string]*Frame, cash float64, positions [
 
 // Simulate 回测：信号用当天收盘，成交在下一交易日开盘，先卖后买。
 func Simulate(frames map[string]*Frame, index *Frame, s Settings, start, end string) BacktestResult {
+	return simulate(frames, index, s, start, end, true)
+}
+
+// simulate 是回测内核。skipWarmup=false 时保留完整历史指标，只从 start 之后
+// 开始评估，用于样本外区间验证。
+func simulate(frames map[string]*Frame, index *Frame, s Settings, start, end string, skipWarmup bool) BacktestResult {
 	prepared := map[string]*Frame{}
 	dateSet := map[string]time.Time{}
 	for symbol, frame := range frames {
@@ -484,7 +491,7 @@ func Simulate(frames map[string]*Frame, index *Frame, s Settings, start, end str
 			Peak: round2(account.PeakEquity), Drawdown: round4(drawdown),
 		})
 		account.LastEquity = equity
-		if i < s.Warmup || i >= len(dates)-1 {
+		if (skipWarmup && i < s.Warmup) || i >= len(dates)-1 {
 			continue
 		}
 		indexView := sliceFrame(indexReady, ts)
@@ -516,6 +523,169 @@ func Simulate(frames map[string]*Frame, index *Frame, s Settings, start, end str
 		Trades: trades, EquityCurve: curve, BenchmarkCurve: benchmarkCurve,
 		BenchmarkReturn: benchmarkReturn, Unfilled: unfilled,
 	}
+}
+
+// BacktestWindow 样本内/样本外区间的摘要。
+type BacktestWindow struct {
+	Label           string   `json:"label"`
+	Start           string   `json:"start"`
+	End             string   `json:"end"`
+	StartCash       float64  `json:"start_cash"`
+	FinalEquity     float64  `json:"final_equity"`
+	Return          float64  `json:"return"`
+	Annualized      *float64 `json:"annualized"`
+	MaxDrawdown     float64  `json:"max_drawdown"`
+	Sharpe          *float64 `json:"sharpe"`
+	Calmar          *float64 `json:"calmar"`
+	Trades          int      `json:"trades"`
+	WinRate         float64  `json:"win_rate"`
+	ProfitFactor    *float64 `json:"profit_factor"`
+	BenchmarkReturn float64  `json:"benchmark_return"`
+}
+
+// OOSReport 样本外验证。先用前一段做样本内，再用后一段独立回放同一套规则。
+type OOSReport struct {
+	SplitDate   string         `json:"split_date"`
+	InSample    BacktestWindow `json:"in_sample"`
+	OutOfSample BacktestWindow `json:"out_of_sample"`
+	Efficiency  float64        `json:"efficiency"`
+	Degraded    bool           `json:"degraded"`
+	Note        string         `json:"note"`
+}
+
+// SimulateOOS 把回测区间按 ratio 切成样本内/样本外，分别独立回放。
+//
+// 策略参数没有拟合，所以这里的“样本外”主要验证规则在不同行情阶段的稳定性，
+// 不是机器学习意义上的训练/测试。OOS 区间保留指标历史，只从切分日之后评估。
+func SimulateOOS(frames map[string]*Frame, index *Frame, s Settings, start, end string, ratio float64) *OOSReport {
+	if ratio <= 0.1 || ratio >= 0.9 {
+		ratio = 0.7
+	}
+	dates := backtestDates(frames, index, start, end)
+	if len(dates) < 60 {
+		return nil
+	}
+	split := int(float64(len(dates)) * ratio)
+	if split < 20 {
+		split = 20
+	}
+	if split > len(dates)-20 {
+		split = len(dates) - 20
+	}
+	if split <= 0 || split >= len(dates) {
+		return nil
+	}
+	isStart := DateText(dates[0])
+	if start != "" {
+		isStart = start
+	}
+	oosEnd := DateText(dates[len(dates)-1])
+	if end != "" {
+		oosEnd = end
+	}
+	splitDate := DateText(dates[split])
+	isEnd := DateText(dates[split-1])
+
+	is := simulate(frames, index, s, isStart, isEnd, true)
+	oos := simulate(frames, index, s, splitDate, oosEnd, false)
+	report := &OOSReport{
+		SplitDate:   splitDate,
+		InSample:    windowFromResult("样本内", isStart, isEnd, is),
+		OutOfSample: windowFromResult("样本外", splitDate, oosEnd, oos),
+	}
+	if report.InSample.Return > 0.01 {
+		report.Efficiency = round2(report.OutOfSample.Return / report.InSample.Return)
+	}
+	report.Degraded = oos.TotalReturn() < -0.05 ||
+		(report.InSample.Return > 0.05 && report.OutOfSample.Return < 0.2*report.InSample.Return) ||
+		(report.OutOfSample.Sharpe != nil && *report.OutOfSample.Sharpe < 0)
+	switch {
+	case report.OutOfSample.Trades < 3:
+		report.Note = "样本外平仓不足 3 笔，结论只能参考；继续积累样本。"
+	case report.Degraded:
+		report.Note = "样本外明显走弱，先按冷却处理，不要因为样本内好看就放大仓位。"
+	default:
+		report.Note = "样本外没有明显退化；仍然只看纪律，不把历史当成未来收益。"
+	}
+	return report
+}
+
+func windowFromResult(label, start, end string, r BacktestResult) BacktestWindow {
+	closed := r.Closed()
+	winRate := 0.0
+	wins, losses := 0.0, 0.0
+	for _, t := range closed {
+		if t.Pnl == nil {
+			continue
+		}
+		if *t.Pnl > 0 {
+			wins += *t.Pnl
+		} else {
+			losses += math.Abs(*t.Pnl)
+		}
+	}
+	if len(closed) > 0 {
+		winRate = float64(r.Wins()) / float64(len(closed))
+	}
+	var profitFactor *float64
+	if losses > 0 {
+		v := wins / losses
+		profitFactor = &v
+	} else if len(closed) > 0 && wins == 0 {
+		zero := 0.0
+		profitFactor = &zero
+	}
+	return BacktestWindow{
+		Label: label, Start: start, End: end, StartCash: r.StartCash,
+		FinalEquity: r.FinalEquity, Return: r.TotalReturn(), Annualized: r.Annualized(),
+		MaxDrawdown: r.MaxDrawdown, Sharpe: r.Sharpe(), Calmar: r.Calmar(),
+		Trades: len(closed), WinRate: winRate, ProfitFactor: profitFactor,
+		BenchmarkReturn: r.BenchmarkReturn,
+	}
+}
+
+func backtestDates(frames map[string]*Frame, index *Frame, start, end string) []time.Time {
+	dateSet := map[string]time.Time{}
+	add := func(f *Frame) {
+		if f == nil {
+			return
+		}
+		for _, d := range f.Dates {
+			dateSet[DateText(d)] = dateOnly(d)
+		}
+	}
+	for _, frame := range frames {
+		add(frame)
+	}
+	add(index)
+	dates := make([]time.Time, 0, len(dateSet))
+	for _, d := range dateSet {
+		dates = append(dates, d)
+	}
+	sort.Slice(dates, func(i, j int) bool { return dates[i].Before(dates[j]) })
+	if start != "" {
+		if cut, ok := ParseDate(start); ok {
+			filtered := dates[:0]
+			for _, d := range dates {
+				if !d.Before(dateOnly(cut)) {
+					filtered = append(filtered, d)
+				}
+			}
+			dates = filtered
+		}
+	}
+	if end != "" {
+		if cut, ok := ParseDate(end); ok {
+			filtered := dates[:0]
+			for _, d := range dates {
+				if !d.After(dateOnly(cut)) {
+					filtered = append(filtered, d)
+				}
+			}
+			dates = filtered
+		}
+	}
+	return dates
 }
 
 func watchlistFromFrames(frames map[string]*Frame) []Watch {

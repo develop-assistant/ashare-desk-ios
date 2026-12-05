@@ -10,6 +10,7 @@ struct ReviewView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     overview
+                    healthSection
                     strategySection
                     rawReview
                 }
@@ -40,6 +41,58 @@ struct ReviewView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var healthSection: some View {
+        SectionCard(title: "策略健康度", subtitle: "最近窗口 vs 全历史") {
+            let rows = review?.health ?? []
+            if rows.isEmpty {
+                Text("还没有足够的已平仓样本。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(rows) { row in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(row.name).font(.subheadline.weight(.semibold))
+                            Pill(text: row.statusLabel, color: healthColor(row.status))
+                            Spacer()
+                            Text("\(Int(row.healthScore.rounded())) 分")
+                                .font(.headline.monospacedDigit())
+                                .foregroundStyle(healthColor(row.status))
+                        }
+                        HStack(spacing: 12) {
+                            mini("全历史", "\(row.count) 笔 · \(Fmt.pct(row.overallWinRate))")
+                            mini("最近", "\(row.recentCount) 笔 · \(Fmt.pct(row.recentWinRate))")
+                            mini("一致性", Fmt.pct(row.consistency))
+                            mini("衰减", String(format: "%+.2f", row.decay))
+                        }
+                        Text(row.reason)
+                            .font(.caption2)
+                            .foregroundStyle(row.status == "healthy" ? .secondary : Theme.gold)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.vertical, 5)
+                    if row.id != rows.last?.id { Divider() }
+                }
+            }
+        }
+    }
+
+    private func healthColor(_ status: String) -> Color {
+        switch status {
+        case "disabled", "decaying": return Theme.down
+        case "cooloff", "watch": return Theme.gold
+        case "insufficient": return .secondary
+        default: return Theme.accent
+        }
+    }
+
+    private func mini(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label).font(.caption2).foregroundStyle(.secondary)
+            Text(value).font(.caption.monospacedDigit())
         }
     }
 

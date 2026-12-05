@@ -163,3 +163,141 @@ func StrategyMap(trades []Trade, s Settings) map[string]StrategyStats {
 	}
 	return out
 }
+
+func tradeWindowStats(group []Trade) (count, wins int, winRate, expectancy, avgWin, avgLoss float64) {
+	totalWin, totalLoss := 0.0, 0.0
+	for _, t := range group {
+		if t.Pnl == nil {
+			continue
+		}
+		count++
+		if *t.Pnl > 0 {
+			wins++
+			totalWin += *t.Pnl
+		} else {
+			totalLoss += math.Abs(*t.Pnl)
+		}
+	}
+	if count > 0 {
+		winRate = float64(wins) / float64(count)
+	}
+	if wins > 0 {
+		avgWin = totalWin / float64(wins)
+	}
+	if count-wins > 0 {
+		avgLoss = totalLoss / float64(count-wins)
+	}
+	expectancy = winRate*avgWin - (1-winRate)*avgLoss
+	return
+}
+
+// BuildStrategyHealth 计算每个策略最近的健康度，不自动改参数。
+func BuildStrategyHealth(trades []Trade, s Settings) []StrategyHealth {
+	groups := map[string][]Trade{}
+	for _, t := range ClosedSells(trades) {
+		key := t.Strategy
+		if key == "" {
+			key = "manual"
+		}
+		groups[key] = append(groups[key], t)
+	}
+	stats := StrategyMap(trades, s)
+	rows := []StrategyHealth{}
+	for key, raw := range groups {
+		group := orderedTrades(raw)
+		count, _, winRate, expectancy, _, avgLoss := tradeWindowStats(group)
+		recentN := maxInt(s.MinSample, 5)
+		recent := group
+		if len(group) > recentN {
+			recent = group[len(group)-recentN:]
+		}
+		recentCount, _, recentWinRate, recentExpectancy, _, _ := tradeWindowStats(recent)
+
+		// 一致性：把交易按时间切成最多 4 段，看几段是正期望。
+		chunks := 4
+		if count < chunks*2 {
+			chunks = 2
+		}
+		positive := 0
+		used := 0
+		if chunks > 0 && count > 0 {
+			size := count / chunks
+			if size <= 0 {
+				size = 1
+			}
+			for i := 0; i < chunks; i++ {
+				start := i * size
+				end := (i + 1) * size
+				if i == chunks-1 || end > len(group) {
+					end = len(group)
+				}
+				if start >= end {
+					continue
+				}
+				chunkCount, _, _, chunkExp, _, _ := tradeWindowStats(group[start:end])
+				if chunkCount == 0 {
+					continue
+				}
+				used++
+				if chunkExp > 0 {
+					positive++
+				}
+			}
+		}
+		consistency := 0.0
+		if used > 0 {
+			consistency = float64(positive) / float64(used)
+		}
+		decay := 0.0
+		if len(group) > recentN {
+			decay = recentExpectancy - expectancy
+		}
+
+		score := 50.0
+		score += (recentWinRate - 0.5) * 80
+		score += (consistency - 0.5) * 30
+		if avgLoss > 0 {
+			score += math.Max(-25, math.Min(15, decay/avgLoss*20))
+		}
+		if count < s.MinSample && s.MinSample > 0 {
+			// 小样本向中性 50 分收缩，避免两三笔就给出“健康”结论。
+			weight := float64(count) / float64(s.MinSample)
+			score = score*weight + 50*(1-weight)
+		}
+		score = math.Max(0, math.Min(100, score))
+
+		status := "healthy"
+		reason := "最近窗口没有明显衰减。"
+		if stat, ok := stats[key]; ok && stat.Disabled() {
+			status = "disabled"
+			reason = stat.Reason
+		} else if stat, ok := stats[key]; ok && stat.Cooled() {
+			status = "cooloff"
+			reason = stat.Reason
+		} else if count < s.MinSample {
+			status = "insufficient"
+			reason = "只有 " + itoa(count) + " 笔，样本不足 " + itoa(s.MinSample) + " 笔，先按纪律积累。"
+		} else if recentExpectancy < 0 && decay < 0 {
+			status = "decaying"
+			reason = "最近 " + itoa(recentCount) + " 笔期望为负，且比全历史更差；先降权，不要放大。"
+		} else if score < 45 {
+			status = "watch"
+			reason = "健康分 " + itoa(int(math.Round(score))) + "，胜率或一致性偏弱，维持小仓位观察。"
+		}
+		rows = append(rows, StrategyHealth{
+			Strategy: key, Name: StrategyLabel(key), Count: count,
+			SampleOK: count >= s.MinSample, OverallWinRate: winRate,
+			OverallExpectancy: expectancy, RecentCount: recentCount,
+			RecentWinRate: recentWinRate, RecentExpectancy: recentExpectancy,
+			Decay: decay, Consistency: consistency, HealthScore: score,
+			Status: status, Reason: reason,
+		})
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].HealthScore != rows[j].HealthScore {
+			return rows[i].HealthScore > rows[j].HealthScore
+		}
+		return rows[i].Count > rows[j].Count
+	})
+	return rows
+}
