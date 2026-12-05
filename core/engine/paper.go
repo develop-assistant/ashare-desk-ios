@@ -61,11 +61,15 @@ func FillPendingOrders(store *Store, frames map[string]*Frame, s Settings) []str
 		if !ok {
 			continue
 		}
+		listingDays := 0
+		if frame != nil {
+			listingDays = frame.Len()
+		}
 		status, message := "", ""
 		if strings.ToUpper(order.Side) == "BUY" {
-			status, message = fillBuy(store, order, bar, s, &account)
+			status, message = fillBuy(store, order, bar, s, &account, listingDays)
 		} else {
-			status, message = fillSell(store, order, bar, s, &account)
+			status, message = fillSell(store, order, bar, s, &account, listingDays)
 		}
 		switch status {
 		case "filled":
@@ -87,15 +91,15 @@ func FillPendingOrders(store *Store, frames map[string]*Frame, s Settings) []str
 	return logs
 }
 
-func fillBuy(store *Store, order PendingOrder, bar fillBar, s Settings, account *Account) (string, string) {
+func fillBuy(store *Store, order PendingOrder, bar fillBar, s Settings, account *Account, listingDays int) (string, string) {
 	if _, ok := store.Position(order.Symbol); ok {
 		return "cancel", fmt.Sprintf("%s(%s) 已有持仓，模拟盘取消重复买入", order.Name, order.Symbol)
 	}
 	if bar.PrevClose <= 0 {
 		return "cancel", fmt.Sprintf("%s(%s) 缺少前收盘价，模拟盘取消", order.Name, order.Symbol)
 	}
-	rate := LimitRate(order.Symbol, order.Name)
-	if bar.Open >= bar.PrevClose*(1+rate)*0.999 {
+	rate := LimitRateWithListing(order.Symbol, order.Name, listingDays)
+	if rate > 0 && bar.Open >= bar.PrevClose*(1+rate)*0.999 {
 		return "cancel", fmt.Sprintf("%s(%s) 开盘接近涨停，按纪律放弃", order.Name, order.Symbol)
 	}
 	if order.RefPrice <= 0 {
@@ -107,18 +111,18 @@ func fillBuy(store *Store, order PendingOrder, bar fillBar, s Settings, account 
 	}
 	price := Slipped("BUY", bar.Open, s)
 	lot := LotSize(order.Symbol)
-	qty := int(order.Qty/lot) * lot
+	qty := RoundLot(order.Symbol, float64(order.Qty))
 	if qty < lot {
 		return "cancel", fmt.Sprintf("%s(%s) 计划股数不足一手，模拟盘取消", order.Name, order.Symbol)
 	}
-	fee := TradingCost("BUY", price, qty, s)
+	fee := TradingCostFor("BUY", order.Symbol, price, qty, s)
 	if price*float64(qty)+fee > account.Cash {
-		affordable := int(((account.Cash-s.MinCommission)/price)/float64(lot)) * lot
+		affordable := RoundLot(order.Symbol, (account.Cash-s.MinCommission)/price)
 		if affordable < lot {
 			return "cancel", fmt.Sprintf("%s(%s) 现金不足，模拟盘取消", order.Name, order.Symbol)
 		}
 		qty = affordable
-		fee = TradingCost("BUY", price, qty, s)
+		fee = TradingCostFor("BUY", order.Symbol, price, qty, s)
 	}
 	if price*float64(qty)+fee > account.Cash {
 		return "cancel", fmt.Sprintf("%s(%s) 现金不足，模拟盘取消", order.Name, order.Symbol)
@@ -139,47 +143,43 @@ func fillBuy(store *Store, order PendingOrder, bar fillBar, s Settings, account 
 	return "filled", fmt.Sprintf("%s(%s) 买入 %d股 @ %.2f", order.Name, order.Symbol, qty, price)
 }
 
-func fillSell(store *Store, order PendingOrder, bar fillBar, s Settings, account *Account) (string, string) {
+func fillSell(store *Store, order PendingOrder, bar fillBar, s Settings, account *Account, listingDays int) (string, string) {
 	pos, ok := store.Position(order.Symbol)
 	if !ok {
 		return "cancel", fmt.Sprintf("%s(%s) 账上已无持仓，模拟盘取消", order.Name, order.Symbol)
 	}
-	if pos.OpenedOn != "" {
-		opened, ok := ParseDate(pos.OpenedOn)
-		fillDate, ok2 := ParseDate(bar.Date)
-		if ok && ok2 && !dateOnly(opened).Before(dateOnly(fillDate)) {
-			return "keep", fmt.Sprintf("%s(%s) T+1 未到，模拟盘继续排队", order.Name, order.Symbol)
-		}
+	if !CanSellOn(pos, bar.Date) {
+		return "keep", fmt.Sprintf("%s(%s) T+1 未到，模拟盘继续排队", order.Name, order.Symbol)
 	}
 	if bar.PrevClose <= 0 {
 		return "cancel", fmt.Sprintf("%s(%s) 缺少前收盘价，模拟盘取消", order.Name, order.Symbol)
 	}
-	rate := LimitRate(order.Symbol, order.Name)
-	if bar.Open <= bar.PrevClose*(1-rate)*1.001 {
+	rate := LimitRateWithListing(order.Symbol, order.Name, listingDays)
+	if rate > 0 && bar.Open <= bar.PrevClose*(1-rate)*1.001 {
 		return "keep", fmt.Sprintf("%s(%s) 开盘接近跌停，卖不出，模拟盘继续排队", order.Name, order.Symbol)
 	}
 	qty := order.Qty
 	if qty > pos.Qty {
 		qty = pos.Qty
 	}
-	lot := LotSize(order.Symbol)
 	if qty != pos.Qty {
-		qty = int(qty/lot) * lot
+		qty = RoundLot(order.Symbol, float64(qty))
 	}
-	if qty <= 0 || (qty < lot && qty != pos.Qty) {
+	if !ValidSellQty(order.Symbol, pos.Qty, qty) {
 		return "keep", fmt.Sprintf("%s(%s) 可卖股数不足一手，模拟盘继续排队", order.Name, order.Symbol)
 	}
 	price := Slipped("SELL", bar.Open, s)
-	fee := TradingCost("SELL", price, qty, s)
+	fee := TradingCostFor("SELL", order.Symbol, price, qty, s)
 	basis := 0.0
 	if pos.Qty > 0 {
 		basis = pos.CostTotal * float64(qty) / float64(pos.Qty)
 	}
-	proceeds := price*float64(qty) - fee
+	tax, taxNote := SettleDividendTax(&pos, qty, bar.Date)
+	proceeds := price*float64(qty) - fee - tax
 	pnl := proceeds - basis
 	account.Cash += proceeds
 	pos.Qty -= qty
-	pos.CostTotal -= basis
+	pos.CostTotal = math.Max(0, pos.CostTotal-basis)
 	if pos.Qty <= 0 {
 		_ = store.RemovePosition(order.Symbol)
 	} else {
@@ -195,7 +195,12 @@ func fillSell(store *Store, order PendingOrder, bar fillBar, s Settings, account
 	if strategy == "" {
 		strategy = pos.Strategy
 	}
-	store.AddTrade(bar.Date, order.Symbol, order.Name, "SELL", round4(price), qty, round2(fee), floatPtr(round2(pnl)), strategy, "模拟盘撮合")
+	note := "模拟盘撮合"
+	if taxNote != "" {
+		note += "；" + taxNote
+	}
+	store.AddTradeWithTax(bar.Date, order.Symbol, order.Name, "SELL", round4(price), qty,
+		round2(fee), round2(tax), floatPtr(round2(pnl)), strategy, note)
 	return "filled", fmt.Sprintf("%s(%s) 卖出 %d股 @ %.2f", order.Name, order.Symbol, qty, price)
 }
 

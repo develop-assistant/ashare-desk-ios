@@ -266,12 +266,9 @@ func fillOpen(day time.Time, frames map[string]*Frame, cash float64, positions [
 			remainingExits = append(remainingExits, order)
 			continue
 		}
-		if pos.OpenedOn != "" {
-			opened, ok := ParseDate(pos.OpenedOn)
-			if ok && !dateOnly(opened).Before(dateOnly(day)) {
-				remainingExits = append(remainingExits, order)
-				continue
-			}
+		if !CanSellOn(*pos, dayText) {
+			remainingExits = append(remainingExits, order)
+			continue
 		}
 		prev, ok := prevCloseOn(frame, day)
 		if !ok || prev <= 0 {
@@ -288,16 +285,15 @@ func fillOpen(day time.Time, frames map[string]*Frame, cash float64, positions [
 		if qty > pos.Qty {
 			qty = pos.Qty
 		}
-		lot := LotSize(order.Symbol)
 		if qty != pos.Qty {
-			qty = int(qty/lot) * lot
+			qty = RoundLot(order.Symbol, float64(qty))
 		}
-		if qty <= 0 || (qty < lot && qty != pos.Qty) {
+		if !ValidSellQty(order.Symbol, pos.Qty, qty) {
 			remainingExits = append(remainingExits, order)
 			continue
 		}
 		price := Slipped("SELL", rawOpen, s)
-		fee := TradingCost("SELL", price, qty, s)
+		fee := TradingCostAt("SELL", order.Symbol, price, qty, s, day)
 		removed, pnl := applySell(pos, qty, price, fee, order.StopAfter)
 		cash += price*float64(qty) - fee
 		if removed {
@@ -350,16 +346,16 @@ func fillOpen(day time.Time, frames map[string]*Frame, cash float64, positions [
 		}
 		price := Slipped("BUY", rawOpen, s)
 		lot := LotSize(order.Symbol)
-		affordable := int(((cash-s.MinCommission)/price)/float64(lot)) * lot
+		affordable := RoundLot(order.Symbol, (cash-s.MinCommission)/price)
 		qty := order.Qty
 		if affordable < qty {
 			qty = affordable
 		}
-		qty = int(qty/lot) * lot
+		qty = RoundLot(order.Symbol, float64(qty))
 		if qty < lot {
 			continue
 		}
-		fee := TradingCost("BUY", price, qty, s)
+		fee := TradingCostAt("BUY", order.Symbol, price, qty, s, day)
 		if price*float64(qty)+fee > cash {
 			continue
 		}

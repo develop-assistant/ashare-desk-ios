@@ -186,6 +186,30 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func applyCorporateAction(date: String, symbol: String, kind: String,
+                              cashPerShare: Double, shareRatio: Double,
+                              rightsRatio: Double, rightsPrice: Double, note: String) {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.applyCorporateAction(date, symbol: symbol, kind: kind,
+                                                 cashPerShare: cashPerShare,
+                                                 shareRatio: shareRatio,
+                                                 rightsRatio: rightsRatio,
+                                                 rightsPrice: rightsPrice,
+                                                 note: note)
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    self.toast(try Bridge.message(raw))
+                    self.reload(showProgress: false)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
     func exportBackup() {
         guard let bridge else { return }
         busy = true

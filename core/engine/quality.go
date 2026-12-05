@@ -51,16 +51,20 @@ func BarFlags(f *Frame, symbol, name, asof string, maxStaleDays int) QualityFlag
 		prev := f.Close[i-1]
 		if prev > 0 {
 			pct := closePrice/prev - 1
-			rate := LimitRate(symbol, name)
-			if pct >= rate-0.003 {
-				flag.LimitUp = true
-			}
-			if pct <= -rate+0.003 {
-				flag.LimitDown = true
-			}
-			if math.Abs(pct) > 0.35 {
-				flag.Anomaly = true
-				flag.Notes = append(flag.Notes, fmt.Sprintf("%s 单日变动 %+.1f%%，疑似除权/拆分或坏数据", label, pct*100))
+			rate := LimitRateWithListing(symbol, name, f.Len())
+			if rate > 0 {
+				if pct >= rate-0.003 {
+					flag.LimitUp = true
+				}
+				if pct <= -rate+0.003 {
+					flag.LimitDown = true
+				}
+				if math.Abs(pct) > 0.35 {
+					flag.Anomaly = true
+					flag.Notes = append(flag.Notes, fmt.Sprintf("%s 单日变动 %+.1f%%，疑似除权/拆分或坏数据", label, pct*100))
+				}
+			} else if f.Len() <= 5 {
+				flag.Notes = append(flag.Notes, label+" 处于新股上市初期，无涨跌幅限制")
 			}
 		}
 	}

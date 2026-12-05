@@ -107,7 +107,7 @@ func PlanExits(frames map[string]*Frame, positions []Position, s Settings) []Ord
 			continue
 		}
 		if !pos.HalfTaken && price >= pos.Target {
-			half := int((float64(pos.Qty)/2)/float64(lot)) * lot
+			half := RoundLot(pos.Symbol, float64(pos.Qty)/2)
 			if half < lot {
 				full.Reason = fmt.Sprintf("达到目标 %.2f，股数不够拆成两笔，全部卖出", pos.Target)
 				full.ExitKind = "target"

@@ -144,6 +144,22 @@ func (m *Mobile) RecordText(text string, force bool) string {
 	return messageJSON(message, nil)
 }
 
+// ApplyCorporateAction 录入现金分红、送股/转增或配股。只改本地账本。
+//
+// 比例按每股填写；Swift 界面负责把“每10股”换算过来。
+func (m *Mobile) ApplyCorporateAction(date, symbol, kind string, cashPerShare, shareRatio, rightsRatio, rightsPrice float64, note string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	action, message, err := m.desk.ApplyCorporateAction(engine.CorporateActionInput{
+		Date: date, Symbol: symbol, Kind: kind, CashPerShare: cashPerShare,
+		ShareRatio: shareRatio, RightsRatio: rightsRatio, RightsPrice: rightsPrice, Note: note,
+	})
+	if err != nil {
+		return errJSON(err)
+	}
+	return messageJSON(message, action)
+}
+
 // UndoLast 撤销最近一次成交或持仓修正。
 func (m *Mobile) UndoLast() string {
 	m.mu.Lock()

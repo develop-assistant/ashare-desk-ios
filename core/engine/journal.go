@@ -179,8 +179,8 @@ func recordBuy(store *Store, s Settings, watchlist []Watch, m []string, today st
 	if len(m) > 4 {
 		stopText = m[4]
 	}
-	lot := LotSize(w.Symbol)
-	if qty <= 0 || qty%lot != 0 {
+	if !ValidBuyQty(w.Symbol, qty) {
+		lot := LotSize(w.Symbol)
 		return false, fmt.Sprintf("%s 必须按 %d 股的整数倍记", w.Name, lot)
 	}
 	if price <= 0 {
@@ -226,7 +226,7 @@ func recordBuy(store *Store, s Settings, watchlist []Watch, m []string, today st
 		return false, reason
 	}
 
-	fee := TradingCost("BUY", price, qty, s)
+	fee := TradingCostFor("BUY", w.Symbol, price, qty, s)
 	need := price*float64(qty) + fee
 	if need > account.Cash+1e-6 {
 		return false, fmt.Sprintf("现金 ¥%.0f 不够这笔 ¥%.0f", account.Cash, need)
@@ -284,21 +284,24 @@ func recordSell(store *Store, s Settings, watchlist []Watch, m []string, today s
 	if !ok {
 		return false, "账上没有 " + w.Name
 	}
+	if !CanSellOn(pos, today) {
+		return false, fmt.Sprintf("%s 是今天买入的，A股 T+1，今天不能卖；跨境/债券/黄金等 T+0 基金除外", w.Name)
+	}
 	qtyText := m[2]
 	qty := pos.Qty
 	if qtyText != "全部" {
 		qty, _ = strconv.Atoi(qtyText)
 	}
-	lot := LotSize(w.Symbol)
-	if qty <= 0 || qty > pos.Qty || (qty != pos.Qty && qty%lot != 0) {
-		return false, fmt.Sprintf("卖出数量无效，持仓 %d 股", pos.Qty)
+	if !ValidSellQty(w.Symbol, pos.Qty, qty) {
+		return false, fmt.Sprintf("卖出数量无效，持仓 %d 股，零股只能一次性卖出", pos.Qty)
 	}
-	fee := TradingCost("SELL", price, qty, s)
+	fee := TradingCostFor("SELL", w.Symbol, price, qty, s)
 	basis := 0.0
 	if pos.Qty > 0 {
 		basis = pos.CostTotal * float64(qty) / float64(pos.Qty)
 	}
-	proceeds := price*float64(qty) - fee
+	tax, taxNote := SettleDividendTax(&pos, qty, today)
+	proceeds := price*float64(qty) - fee - tax
 	pnl := proceeds - basis
 	account := store.Account(s.Capital)
 	account.Cash += proceeds
@@ -306,7 +309,7 @@ func recordSell(store *Store, s Settings, watchlist []Watch, m []string, today s
 	_ = store.SaveAccount(account)
 
 	pos.Qty -= qty
-	pos.CostTotal -= basis
+	pos.CostTotal = math.Max(0, pos.CostTotal-basis)
 	extra := ""
 	if qtyText != "全部" && pos.Qty > 0 {
 		pos.HalfTaken = true
@@ -318,7 +321,15 @@ func recordSell(store *Store, s Settings, watchlist []Watch, m []string, today s
 	} else {
 		_ = store.RemovePosition(w.Symbol)
 	}
-	trade := store.AddTrade(today, w.Symbol, w.Name, "SELL", price, qty, round2(fee), floatPtr(round2(pnl)), pos.Strategy, "手工卖出")
+	note := "手工卖出"
+	if taxNote != "" {
+		note += "；" + taxNote
+	}
+	trade := store.AddTradeWithTax(today, w.Symbol, w.Name, "SELL", price, qty,
+		round2(fee), round2(tax), floatPtr(round2(pnl)), pos.Strategy, note)
 	_ = store.SetUndoTradeID(trade.ID)
+	if taxNote != "" {
+		extra += " " + taxNote
+	}
 	return true, fmt.Sprintf("记下卖出 %s %d股 @ %.2f，盈亏 ¥%.0f。%s", w.Name, qty, price, pnl, extra)
 }

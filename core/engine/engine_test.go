@@ -225,6 +225,15 @@ func TestRecordTextRequiresPlanAndSupportsWording(t *testing.T) {
 	if !exists || pos.Qty != 100 {
 		t.Fatalf("持仓 = %+v exists=%v", pos, exists)
 	}
+	// A股 T+1：当天买入不能当天卖。
+	if ok, msg := RecordText(store, s, watchlist, "卖了 大华股份 全部 13.00", false); ok {
+		t.Fatalf("当天买入不应允许当天卖出: %s", msg)
+	}
+	// 把建仓日改成昨天，再卖。
+	pos.OpenedOn = DateText(Now().AddDate(0, 0, -1))
+	if err := store.UpsertPosition(pos); err != nil {
+		t.Fatal(err)
+	}
 	ok, msg = RecordText(store, s, watchlist, "卖了 大华股份 全部 13.00", false)
 	if !ok {
 		t.Fatalf("卖出失败: %s", msg)

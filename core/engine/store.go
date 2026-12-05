@@ -13,18 +13,20 @@ import (
 // State 是 iOS 本地账本的全部持久化内容。JSON 文件放在 App 的 Documents 目录，
 // 不依赖 SQLite、服务器或 Telegram。
 type State struct {
-	Watchlist     []Watch           `json:"watchlist"`
-	Positions     []Position        `json:"positions"`
-	Trades        []Trade           `json:"trades"`
-	Account       Account           `json:"account"`
-	Equity        []EquityPoint     `json:"equity"`
-	KV            map[string]string `json:"kv"`
-	Plans         []StoredPlan      `json:"plans"`
-	Pending       []PendingOrder    `json:"pending_orders"`
-	NextTradeID   int               `json:"next_trade_id"`
-	NextPlanID    int               `json:"next_plan_id"`
-	NextPendingID int               `json:"next_pending_id"`
-	Seeded        bool              `json:"watchlist_seeded"`
+	Watchlist        []Watch           `json:"watchlist"`
+	Positions        []Position        `json:"positions"`
+	Trades           []Trade           `json:"trades"`
+	Account          Account           `json:"account"`
+	Equity           []EquityPoint     `json:"equity"`
+	KV               map[string]string `json:"kv"`
+	Plans            []StoredPlan      `json:"plans"`
+	Pending          []PendingOrder    `json:"pending_orders"`
+	CorporateActions []CorporateAction `json:"corporate_actions"`
+	NextTradeID      int               `json:"next_trade_id"`
+	NextPlanID       int               `json:"next_plan_id"`
+	NextPendingID    int               `json:"next_pending_id"`
+	NextCorporateID  int               `json:"next_corporate_id"`
+	Seeded           bool              `json:"watchlist_seeded"`
 }
 
 // Store 单写者账本。所有修改先改内存再原子写盘，避免 App 被杀时留下半截 JSON。
@@ -208,16 +210,18 @@ func (s *Store) readUndoLocked() (undoRecord, bool) {
 
 func emptyState() State {
 	return State{
-		Watchlist:     []Watch{},
-		Positions:     []Position{},
-		Trades:        []Trade{},
-		Equity:        []EquityPoint{},
-		KV:            map[string]string{},
-		Plans:         []StoredPlan{},
-		Pending:       []PendingOrder{},
-		NextTradeID:   1,
-		NextPlanID:    1,
-		NextPendingID: 1,
+		Watchlist:        []Watch{},
+		Positions:        []Position{},
+		Trades:           []Trade{},
+		Equity:           []EquityPoint{},
+		KV:               map[string]string{},
+		Plans:            []StoredPlan{},
+		Pending:          []PendingOrder{},
+		CorporateActions: []CorporateAction{},
+		NextTradeID:      1,
+		NextPlanID:       1,
+		NextPendingID:    1,
+		NextCorporateID:  1,
 	}
 }
 
@@ -242,6 +246,18 @@ func (s *State) normalize() {
 	}
 	if s.Pending == nil {
 		s.Pending = []PendingOrder{}
+	}
+	if s.CorporateActions == nil {
+		s.CorporateActions = []CorporateAction{}
+	}
+	if s.NextCorporateID <= 0 {
+		maxID := 0
+		for _, a := range s.CorporateActions {
+			if a.ID > maxID {
+				maxID = a.ID
+			}
+		}
+		s.NextCorporateID = maxID + 1
 	}
 	if s.NextTradeID <= 0 {
 		maxID := 0
@@ -428,6 +444,72 @@ func (s *Store) SetPositions(items []Position) error {
 	return s.saveLocked()
 }
 
+// HasCorporateAction 防止同一天同类型的公司行为被重复录入。
+func (s *Store) HasCorporateAction(symbol, date, kind string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, item := range s.state.CorporateActions {
+		if item.Symbol == symbol && item.Date == date && item.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// ApplyCorporateAction 原子地写入公司行为、持仓和现金，只落盘一次。
+func (s *Store) ApplyCorporateAction(action CorporateAction, account Account, pos *Position) (CorporateAction, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.NextCorporateID <= 0 {
+		s.state.NextCorporateID = 1
+	}
+	action.ID = s.state.NextCorporateID
+	s.state.NextCorporateID++
+	s.state.Account = account
+	if pos == nil || pos.Qty <= 0 {
+		if pos != nil {
+			out := s.state.Positions[:0]
+			for _, item := range s.state.Positions {
+				if item.Symbol != pos.Symbol {
+					out = append(out, item)
+				}
+			}
+			s.state.Positions = out
+		}
+	} else {
+		found := false
+		for i := range s.state.Positions {
+			if s.state.Positions[i].Symbol == pos.Symbol {
+				s.state.Positions[i] = *pos
+				found = true
+				break
+			}
+		}
+		if !found {
+			s.state.Positions = append(s.state.Positions, *pos)
+		}
+		sort.SliceStable(s.state.Positions, func(i, j int) bool {
+			return s.state.Positions[i].Symbol < s.state.Positions[j].Symbol
+		})
+	}
+	s.state.CorporateActions = append(s.state.CorporateActions, action)
+	return action, s.saveLocked()
+}
+
+// CorporateActions 按最新在前返回公司行为；limit <= 0 返回全部。
+func (s *Store) CorporateActions(limit int) []CorporateAction {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]CorporateAction, 0, len(s.state.CorporateActions))
+	for i := len(s.state.CorporateActions) - 1; i >= 0; i-- {
+		out = append(out, s.state.CorporateActions[i])
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
 func (s *Store) Account(capital float64) Account {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -447,6 +529,12 @@ func (s *Store) SaveAccount(a Account) error {
 
 func (s *Store) AddTrade(ts, symbol, name, side string, price float64, qty int,
 	fee float64, pnl *float64, strategy, note string) Trade {
+	return s.AddTradeWithTax(ts, symbol, name, side, price, qty, fee, 0, pnl, strategy, note)
+}
+
+// AddTradeWithTax 记录一笔成交，并单独保存卖出时补扣的股息税。
+func (s *Store) AddTradeWithTax(ts, symbol, name, side string, price float64, qty int,
+	fee, tax float64, pnl *float64, strategy, note string) Trade {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state.NextTradeID <= 0 {
@@ -454,7 +542,7 @@ func (s *Store) AddTrade(ts, symbol, name, side string, price float64, qty int,
 	}
 	item := Trade{
 		ID: s.state.NextTradeID, TS: ts, Symbol: symbol, Name: name, Side: side,
-		Price: price, Qty: qty, Fee: fee, Pnl: pnl, Strategy: strategy, Note: note,
+		Price: price, Qty: qty, Fee: fee, Tax: tax, Pnl: pnl, Strategy: strategy, Note: note,
 	}
 	s.state.NextTradeID++
 	s.state.Trades = append(s.state.Trades, item)

@@ -65,6 +65,8 @@ type Position struct {
 	CostTotal  float64 `json:"cost_total"`
 	LastPrice  float64 `json:"last_price"`
 	QuoteTime  string  `json:"quote_time,omitempty"`
+	// DividendGross 当前持仓尚未在卖出时结算股息税的税前现金分红合计。
+	DividendGross float64 `json:"dividend_gross,omitempty"`
 }
 
 // Account 账户现金与权益。
@@ -86,6 +88,7 @@ type Trade struct {
 	Price    float64  `json:"price"`
 	Qty      int      `json:"qty"`
 	Fee      float64  `json:"fee"`
+	Tax      float64  `json:"tax,omitempty"`
 	Pnl      *float64 `json:"pnl"`
 	Strategy string   `json:"strategy"`
 	Note     string   `json:"note"`

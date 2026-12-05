@@ -87,6 +87,7 @@ struct Position: Codable, Identifiable {
     var costTotal: Double
     var lastPrice: Double
     var quoteTime: String?
+    var dividendGross: Double?
     var id: String { symbol }
 
     var effectivePrice: Double { lastPrice > 0 ? lastPrice : (avgCost > 0 ? avgCost : entryPrice) }
@@ -118,9 +119,56 @@ struct Trade: Codable, Identifiable {
     var price: Double
     var qty: Int
     var fee: Double
+    var tax: Double?
     var pnl: Double?
     var strategy: String
     var note: String
+}
+
+struct CorporateAction: Codable, Identifiable {
+    var id: Int
+    var date: String
+    var symbol: String
+    var name: String
+    var kind: String
+    var qtyBefore: Int
+    var qtyAfter: Int
+    var cashPerShare: Double
+    var shareRatio: Double
+    var rightsRatio: Double
+    var rightsPrice: Double
+    var grossCash: Double
+    var taxWithheld: Double
+    var cashDelta: Double
+    var costDelta: Double
+    var stopBefore: Double
+    var stopAfter: Double
+    var targetBefore: Double
+    var targetAfter: Double
+    var note: String
+    var createdAt: String?
+
+    var kindLabel: String {
+        switch kind {
+        case "cash_dividend": return "现金分红"
+        case "bonus_shares": return "送股/转增"
+        case "rights_issue": return "配股"
+        default: return kind
+        }
+    }
+
+    var summary: String {
+        switch kind {
+        case "cash_dividend":
+            return "每股 \(String(format: "%.4f", cashPerShare)) 元，到账 \(Fmt.money2(grossCash))"
+        case "bonus_shares":
+            return "每10股 \(String(format: "%.2f", shareRatio * 10)) 股，\(qtyBefore) → \(qtyAfter) 股"
+        case "rights_issue":
+            return "每10股 \(String(format: "%.2f", rightsRatio * 10)) 股 @ \(Fmt.price(rightsPrice))，扣款 \(Fmt.money2(-cashDelta))"
+        default:
+            return "\(qtyBefore) → \(qtyAfter) 股"
+        }
+    }
 }
 
 struct PendingOrder: Codable, Identifiable {
@@ -355,6 +403,7 @@ struct DeskState: Codable {
     var planText: String
     var status: StatusSnapshot
     var review: ReviewSummary
+    var corporateActions: [CorporateAction]?
     var recovery: String?
     var undo: UndoStatus?
 }

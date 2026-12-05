@@ -9,10 +9,12 @@ struct BookView: View {
     @State private var editPosition: Position?
     @State private var pendingToCancel: PendingOrder?
     @State private var showUndo = false
+    @State private var showCorporateAction = false
 
     private var positions: [Position] { model.state?.positions ?? [] }
     private var pending: [PendingOrder] { model.state?.pending ?? [] }
     private var trades: [Trade] { model.state?.trades ?? [] }
+    private var actions: [CorporateAction] { model.state?.corporateActions ?? [] }
 
     var body: some View {
         NavigationStack {
@@ -20,6 +22,7 @@ struct BookView: View {
                 VStack(spacing: 16) {
                     summary
                     positionSection
+                    corporateActionSection
                     pendingSection
                     tradeSection
                 }
@@ -35,6 +38,18 @@ struct BookView: View {
                     }
                     .accessibilityLabel("记录成交")
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            showCorporateAction = true
+                        } label: {
+                            Label("录入公司行为", systemImage: "building.columns")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("更多操作")
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button { model.refreshQuotes() } label: {
                         Image(systemName: "arrow.clockwise")
@@ -43,6 +58,10 @@ struct BookView: View {
             }
             .sheet(isPresented: $showRecord) {
                 RecordTradeView()
+                    .environmentObject(model)
+            }
+            .sheet(isPresented: $showCorporateAction) {
+                CorporateActionSheet(positions: positions)
                     .environmentObject(model)
             }
             .sheet(item: $stopPosition) { position in
@@ -104,6 +123,24 @@ struct BookView: View {
                                  edit: { editPosition = position })
                     if position.id != positions.last?.id { Divider() }
                 }
+            }
+        }
+    }
+
+    private var corporateActionSection: some View {
+        SectionCard(title: "公司行为", subtitle: actions.isEmpty ? "未录入" : "最近 \(min(actions.count, 5)) 条") {
+            if actions.isEmpty {
+                Text("现金分红、送股/转增、配股在这里录入。分红按税前金额记账，股息税在卖出时按持有期补扣。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(actions.prefix(5)) { action in
+                    CorporateActionRow(action: action)
+                    if action.id != actions.prefix(5).last?.id { Divider() }
+                }
+                Text("录入后请刷新一次行情；除权日价格由行情源给出，不在这里重复调整现价。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -290,6 +327,31 @@ private struct PendingRow: View {
     }
 }
 
+private struct CorporateActionRow: View {
+    let action: CorporateAction
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Pill(text: action.kindLabel, color: action.kind == "cash_dividend" ? Theme.gold : Theme.accent)
+                Text(action.name).font(.subheadline.weight(.medium))
+                Text(action.symbol).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                Spacer()
+                Text(action.date).font(.caption2).foregroundStyle(.tertiary)
+            }
+            Text(action.summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if action.stopBefore > 0 || action.stopAfter > 0 {
+                Text("止损 \(Fmt.price(action.stopBefore)) → \(Fmt.price(action.stopAfter))，目标 \(Fmt.price(action.targetBefore)) → \(Fmt.price(action.targetAfter))")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+}
+
 private struct TradeRow: View {
     let trade: Trade
 
@@ -306,6 +368,11 @@ private struct TradeRow: View {
                 Text("\(trade.qty)股 @ \(Fmt.price(trade.price)) · 费用 \(Fmt.money2(trade.fee))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if let tax = trade.tax, tax > 0 {
+                    Text("股息税 \(Fmt.money2(tax))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
                 if !trade.note.isEmpty {
                     Text(trade.note).font(.caption2).foregroundStyle(.tertiary).lineLimit(2)
                 }

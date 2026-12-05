@@ -3,54 +3,7 @@ package engine
 import (
 	"fmt"
 	"math"
-	"strings"
 )
-
-// LotSize A股一手股数。科创板 200 股。
-func LotSize(symbol string) int {
-	if strings.HasPrefix(symbol, "688") || strings.HasPrefix(symbol, "689") {
-		return 200
-	}
-	return 100
-}
-
-// LimitRate 涨跌停幅度。
-func LimitRate(symbol, name string) float64 {
-	if strings.Contains(strings.ToUpper(name), "ST") {
-		return 0.05
-	}
-	switch {
-	case strings.HasPrefix(symbol, "300"), strings.HasPrefix(symbol, "301"),
-		strings.HasPrefix(symbol, "688"), strings.HasPrefix(symbol, "689"):
-		return 0.20
-	case strings.HasPrefix(symbol, "8"), strings.HasPrefix(symbol, "4"):
-		return 0.30
-	}
-	return 0.10
-}
-
-// TradingCost 佣金 + 印花税 + 过户费。
-func TradingCost(side string, price float64, qty int, s Settings) float64 {
-	amount := math.Max(price, 0) * float64(maxInt(qty, 0))
-	if amount <= 0 {
-		return 0
-	}
-	commission := math.Max(amount*s.Commission, s.MinCommission)
-	stamp := 0.0
-	if side == "SELL" {
-		stamp = amount * s.Stamp
-	}
-	transfer := math.Max(amount*s.Transfer, 1.0)
-	return commission + stamp + transfer
-}
-
-// Slipped 成交滑点。
-func Slipped(side string, price float64, s Settings) float64 {
-	if side == "BUY" {
-		return price * (1 + s.Slippage)
-	}
-	return price * (1 - s.Slippage)
-}
 
 func historyScore(stat StrategyStats) float64 {
 	winScore := stat.ShrunkWinRate * 100
@@ -164,14 +117,14 @@ func SizeOrder(sig Signal, equity, cash float64, s Settings, riskScale float64, 
 		cashShares = spendable / sig.Price
 	}
 	limit := math.Min(raw, math.Min(capShares, cashShares))
-	qty := int(limit/float64(lot)) * lot
+	qty := RoundLot(sig.Symbol, limit)
 	if qty < lot {
 		return nil, "按止损算出的股数不够一手，或现金底线不够"
 	}
 	notional := float64(qty) * sig.Price
-	fee := TradingCost("BUY", sig.Price, qty, s)
+	fee := TradingCostFor("BUY", sig.Symbol, sig.Price, qty, s)
 	if notional+fee > cash {
-		qty = int(((cash-s.MinCommission)/sig.Price)/float64(lot)) * lot
+		qty = RoundLot(sig.Symbol, (cash-s.MinCommission)/sig.Price)
 		if qty < lot {
 			return nil, "现金不够一手"
 		}
@@ -301,7 +254,7 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 		seenSectors[sig.Sector] = true
 		sectorValue[sig.Sector] = sectorAfter
 		gross += notional
-		reserved += notional + TradingCost("BUY", order.RefPrice, order.Qty, s)
+		reserved += notional + TradingCostFor("BUY", order.Symbol, order.RefPrice, order.Qty, s)
 	}
 	return entries, blocked
 }

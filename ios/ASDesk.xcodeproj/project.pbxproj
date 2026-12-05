@@ -23,6 +23,7 @@
 		A0000000000000000000003D /* IntradayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000002D /* IntradayView.swift */; };
 		A0000000000000000000003E /* ScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000002E /* ScreenView.swift */; };
 		A0000000000000000000003F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000002F /* Assets.xcassets */; };
+		A00000000000000000000041 /* CorporateActionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000040 /* CorporateActionSheet.swift */; };
 		A00000000000000000000009 /* Mobile.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = A00000000000000000000008 /* Mobile.xcframework */; };
 /* End PBXBuildFile section */
 
@@ -45,6 +46,7 @@
 		A0000000000000000000002D /* IntradayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntradayView.swift; sourceTree = "<group>"; };
 		A0000000000000000000002E /* ScreenView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenView.swift; sourceTree = "<group>"; };
 		A0000000000000000000002F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A00000000000000000000040 /* CorporateActionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CorporateActionSheet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -94,6 +96,7 @@
 				A0000000000000000000002C /* BacktestView.swift */,
 				A0000000000000000000002D /* IntradayView.swift */,
 				A0000000000000000000002E /* ScreenView.swift */,
+				A00000000000000000000040 /* CorporateActionSheet.swift */,
 				A0000000000000000000002F /* Assets.xcassets */,
 			);
 			path = ASDesk;
@@ -192,6 +195,7 @@
 				A0000000000000000000003C /* BacktestView.swift in Sources */,
 				A0000000000000000000003D /* IntradayView.swift in Sources */,
 				A0000000000000000000003E /* ScreenView.swift in Sources */,
+				A00000000000000000000041 /* CorporateActionSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

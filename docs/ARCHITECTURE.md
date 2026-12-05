@@ -47,13 +47,15 @@
 | `regime.go` | 沪深300趋势、强度、是否允许开新仓、风险系数 |
 | `strategies.go` | 五种确定性买点与卖出规则 |
 | `stats.go` | 策略胜率、盈亏比、期望、贝叶斯收缩、连亏冷却 |
-| `risk.go` | 涨跌停、手数、费用、滑点、硬过滤、仓位倒推、组合筛选 |
+| `rules.go` | 板块/ST/新股涨跌停、整手与零股、T+1/T+0、ETF 费用豁免、历史费率、股息税率 |
+| `corporate.go` | 现金分红、送股/转增、配股、股息税结算、公司行为摘要 |
+| `risk.go` | 硬过滤、仓位倒推、组合筛选；费用/手数/涨跌停统一委托 `rules.go` |
 | `quality.go` | 缺失、停牌、涨跌停、异常、过期 |
 | `exits.go` | 止损、目标、时间止损、情绪单持有期、半仓处理 |
 | `portfolio.go` | 板块、Beta、相关性、跳空、跌停压力测试 |
 | `events.go` | 东方财富公告与解禁风险 |
 | `contextrisk.go` | 外盘风险降档 |
-| `store.go` | JSON 账本、原子写、自选/持仓/成交/权益/计划/挂单/KV |
+| `store.go` | JSON 账本、原子写、自选/持仓/成交/权益/计划/挂单/公司行为/KV |
 | `journal.go` | 自然语言成交解析与计划一致性校验 |
 | `stops.go` | ATR/支撑位止损建议、只允许上移 |
 | `pending.go` | 待成交挂单文本与撤销 |
@@ -200,6 +202,7 @@ ASDeskData/
 - `equity` 每日权益曲线
 - `plans` 最近 200 份计划
 - `pending_orders` 本地模拟挂单
+- `corporate_actions` 公司行为历史（分红、送转、配股）
 - `kv` 告警去重、启动标记等
 - `watchlist_seeded` 首次灌入标记
 

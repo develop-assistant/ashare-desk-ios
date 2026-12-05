@@ -261,6 +261,46 @@ func (d *Desk) RecordText(text string, force bool) (string, error) {
 	return msg, nil
 }
 
+// ApplyCorporateAction 录入并应用一条公司行为。只改本地账本，不向券商发任何指令。
+func (d *Desk) ApplyCorporateAction(input CorporateActionInput) (CorporateAction, string, error) {
+	d.mu.Lock()
+	s := d.settings
+	d.mu.Unlock()
+
+	query := strings.TrimSpace(input.Symbol)
+	if query == "" {
+		return CorporateAction{}, "", fmt.Errorf("股票代码不能为空")
+	}
+	positions := d.store.Positions()
+	found := FindPosition(positions, query)
+	if found == nil {
+		return CorporateAction{}, "", fmt.Errorf("账上没有 %s 的持仓", query)
+	}
+	pos := *found
+	account := d.store.Account(s.Capital)
+	action, nextAccount, nextPos, err := BuildCorporateAction(pos, account, input, Now().Format("2006-01-02"))
+	if err != nil {
+		return CorporateAction{}, "", err
+	}
+	if d.store.HasCorporateAction(action.Symbol, action.Date, action.Kind) {
+		return CorporateAction{}, "", fmt.Errorf("%s 在 %s 已录入过%s，不能重复应用",
+			action.Name, action.Date, CorporateActionLabel(action.Kind))
+	}
+	if err := d.store.SaveUndo("公司行为前", 0); err != nil {
+		return CorporateAction{}, "", err
+	}
+	saved, err := d.store.ApplyCorporateAction(action, nextAccount, &nextPos)
+	if err != nil {
+		return CorporateAction{}, "", err
+	}
+	return saved, FormatCorporateAction(saved), nil
+}
+
+// CorporateActions 返回最近的公司行为，最新在前。
+func (d *Desk) CorporateActions(limit int) []CorporateAction {
+	return d.store.CorporateActions(limit)
+}
+
 // SetStop 人工上移止损；price<=0 时按技术建议价上移。
 func (d *Desk) SetStop(query string, price float64) (string, error) {
 	s := d.Settings()
@@ -376,18 +416,19 @@ func (d *Desk) Status() StatusSnapshot {
 
 // LatestState 汇总界面首屏需要的全部数据。
 type DeskState struct {
-	Settings  Settings       `json:"settings"`
-	Watchlist []Watch        `json:"watchlist"`
-	Positions []Position     `json:"positions"`
-	Account   Account        `json:"account"`
-	Trades    []Trade        `json:"trades"`
-	Pending   []PendingOrder `json:"pending"`
-	Plan      *Plan          `json:"plan,omitempty"`
-	PlanText  string         `json:"plan_text"`
-	Status    StatusSnapshot `json:"status"`
-	Review    ReviewSummary  `json:"review"`
-	Recovery  string         `json:"recovery,omitempty"`
-	Undo      UndoStatus     `json:"undo"`
+	Settings  Settings          `json:"settings"`
+	Watchlist []Watch           `json:"watchlist"`
+	Positions []Position        `json:"positions"`
+	Account   Account           `json:"account"`
+	Trades    []Trade           `json:"trades"`
+	Pending   []PendingOrder    `json:"pending"`
+	Plan      *Plan             `json:"plan,omitempty"`
+	PlanText  string            `json:"plan_text"`
+	Status    StatusSnapshot    `json:"status"`
+	Review    ReviewSummary     `json:"review"`
+	Actions   []CorporateAction `json:"corporate_actions"`
+	Recovery  string            `json:"recovery,omitempty"`
+	Undo      UndoStatus        `json:"undo"`
 }
 
 // LoadState 返回首屏数据，不联网。
@@ -410,6 +451,7 @@ func (d *Desk) LoadState() DeskState {
 		Account: d.store.Account(s.Capital), Trades: d.store.Trades(50),
 		Pending: d.store.PendingOrders(), Plan: plan, PlanText: planText,
 		Status: status, Review: BuildReview(d.store, s),
+		Actions:  d.store.CorporateActions(20),
 		Recovery: d.store.TakeRecovery(), Undo: d.store.UndoStatus(),
 	}
 }
