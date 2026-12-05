@@ -62,6 +62,15 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    numberRow("佣金率（万分之）", text: $draft.commissionWan, suffix: "")
+                    numberRow("最低佣金", text: $draft.minCommission, suffix: "元")
+                } header: {
+                    Text("交易成本")
+                } footer: {
+                    Text("佣金率按万分之填：万 1 填 1，万 2.5 填 2.5。只用于记账、回测和复盘，不改变买入信号和股数。印花税和过户费仍按规则单独计算。")
+                }
+
+                Section {
                     Toggle("自动填写模拟盘", isOn: $draft.autoPaper)
                     Toggle("检查公告事件", isOn: $draft.useNews)
                     Toggle("自动检查解禁", isOn: $draft.autoEvents)
@@ -229,6 +238,8 @@ struct SettingsView: View {
             "daily_loss_halt": draft.double(draft.dailyLossHaltPct, fallback: 2.5) / 100,
             "dd_half": draft.double(draft.ddHalfPct, fallback: 8) / 100,
             "dd_halt": draft.double(draft.ddHaltPct, fallback: 12) / 100,
+            "commission": draft.double(draft.commissionWan, fallback: 1) / 10000,
+            "min_commission": draft.double(draft.minCommission, fallback: 1),
             "auto_paper": draft.autoPaper,
             "use_news": draft.useNews,
             "auto_events": draft.autoEvents,
@@ -326,6 +337,8 @@ private struct SettingsDraft {
     var dailyLossHaltPct = "2.5"
     var ddHalfPct = "8"
     var ddHaltPct = "12"
+    var commissionWan = "1"
+    var minCommission = "1"
     var autoPaper = true
     var useNews = true
     var autoEvents = true
@@ -358,6 +371,8 @@ private struct SettingsDraft {
         dailyLossHaltPct = SettingsDraft.plain(settings.dailyLossHalt * 100)
         ddHalfPct = SettingsDraft.plain(settings.ddHalf * 100)
         ddHaltPct = SettingsDraft.plain(settings.ddHalt * 100)
+        commissionWan = SettingsDraft.plain(settings.commission * 10000)
+        minCommission = SettingsDraft.plain(settings.minCommission)
         autoPaper = settings.autoPaper
         useNews = settings.useNews
         autoEvents = settings.autoEvents

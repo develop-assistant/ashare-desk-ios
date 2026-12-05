@@ -137,7 +137,7 @@ func TestTradingCost(t *testing.T) {
 	if buy <= 0 || sell <= buy {
 		t.Fatalf("buy=%v sell=%v", buy, sell)
 	}
-	if math.Abs(buy-6.0) > 0.1 { // 佣金最低 5 + 过户费最低 1
+	if math.Abs(buy-2.0) > 0.1 { // 万 1 佣金 1 元 + 过户费最低 1 元
 		t.Fatalf("buy cost = %v", buy)
 	}
 }

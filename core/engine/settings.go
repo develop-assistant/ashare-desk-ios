@@ -161,8 +161,8 @@ func DefaultSettings() Settings {
 		UnlockWindowDays:  30,
 		UnlockBlockRatio:  0.05,
 
-		Commission:    0.00025,
-		MinCommission: 5.0,
+		Commission:    0.0001,
+		MinCommission: 1.0,
 		Stamp:         0.0005,
 		Transfer:      0.00001,
 		Slippage:      0.0005,
@@ -214,6 +214,13 @@ func LoadSettings(dir string) (Settings, error) {
 	}
 	s.DataDir = dir
 	s.normalize()
+	// 旧版本的默认费率是万 2.5、最低 5 元；两个值都仍是旧默认时自动迁移到
+	// 当前默认（万 1、最低 1 元）。用户手动改过的费率不会被覆盖。
+	if s.Commission == 0.00025 && s.MinCommission == 5 {
+		s.Commission = DefaultSettings().Commission
+		s.MinCommission = DefaultSettings().MinCommission
+		_ = SaveSettings(s)
+	}
 	return s, nil
 }
 
@@ -263,6 +270,13 @@ func (s *Settings) normalize() {
 	}
 	if s.DeepSeekModel == "" {
 		s.DeepSeekModel = d.DeepSeekModel
+	}
+	// 费率允许填 0（免五），但不接受负数。
+	if s.Commission < 0 {
+		s.Commission = d.Commission
+	}
+	if s.MinCommission < 0 {
+		s.MinCommission = d.MinCommission
 	}
 }
 

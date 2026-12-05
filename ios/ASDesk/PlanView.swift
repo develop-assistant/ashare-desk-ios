@@ -6,7 +6,6 @@ struct PlanView: View {
     @State private var cardQuery = ""
     @State private var showBacktest = false
     @State private var showIntraday = false
-    @State private var showScreen = false
 
     private var plan: Plan? { model.state?.plan }
     private var status: StatusSnapshot? { model.state?.status }
@@ -65,9 +64,6 @@ struct PlanView: View {
                         Button { showBacktest = true } label: {
                             Label("历史回测", systemImage: "chart.xyaxis.line")
                         }
-                        Button { showScreen = true } label: {
-                            Label("候选筛选", systemImage: "line.3.horizontal.decrease.circle")
-                        }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
@@ -83,10 +79,6 @@ struct PlanView: View {
             }
             .sheet(isPresented: $showIntraday) {
                 IntradayView()
-                    .environmentObject(model)
-            }
-            .sheet(isPresented: $showScreen) {
-                ScreenView()
                     .environmentObject(model)
             }
         }
