@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -246,6 +247,49 @@ func (d *Desk) RunBacktest(years float64, start, end string, refresh bool) (Back
 		text += "\n跳过：" + joinStr(errors, "；")
 	}
 	return result, text, nil
+}
+
+// PortfolioDashboard 用当前真实持仓生成组合风险仪表盘，不包含尚未成交的计划单。
+// 它只读本地账本和行情缓存；refresh=true 时才会重新拉取持仓行情。
+func (d *Desk) PortfolioDashboard(refresh bool) (PortfolioRisk, string, error) {
+	d.mu.Lock()
+	s := d.settings
+	d.mu.Unlock()
+	positions := d.store.Positions()
+	account := d.store.Account(s.Capital)
+	frames := map[string]*Frame{}
+	var index *Frame
+	errs := []string{}
+	if len(positions) > 0 {
+		watchlist := make([]Watch, 0, len(positions))
+		for _, pos := range positions {
+			watchlist = append(watchlist, Watch{
+				Symbol: pos.Symbol, Name: pos.Name, Sector: pos.Sector,
+				Exchange: InferExchange(pos.Symbol),
+			})
+		}
+		bars := maxInt(200, s.PortfolioBetaBars+120)
+		frames, index, errs = LoadMarket(s, watchlist, nil, bars, refresh, s.ScreenWorkers)
+	}
+	equity := MarkEquity(account.Cash, positions, frames)
+	peak := math.Max(account.PeakEquity, equity)
+	drawdown := 0.0
+	if peak > 0 {
+		drawdown = equity/peak - 1
+	}
+	risk := AssessPortfolio(positions, nil, frames, index, equity, s, nil, drawdown)
+	lines := FormatPortfolio(risk)
+	if len(positions) == 0 {
+		lines = append(lines, "当前空仓。先按计划建仓，再谈组合风险预算。")
+	}
+	if len(errs) > 0 {
+		lines = append(lines, "行情提示："+joinStr(errs, "；"))
+	}
+	text := strings.Join(lines, "\n")
+	if text == "" {
+		text = "暂无可计算的组合风险。"
+	}
+	return risk, text, nil
 }
 
 // RecordText 解析自然语言成交并写入账本。

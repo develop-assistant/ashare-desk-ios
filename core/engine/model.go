@@ -6,6 +6,13 @@ package engine
 
 import "time"
 
+// Sleeve 策略袖套。股票和 ETF/指数基金分开管理，避免把指数趋势单
+// 和个股突破单混在同一套仓位与冷却规则里。
+const (
+	SleeveStock = "stock"
+	SleeveETF   = "etf"
+)
+
 // Watch 自选池条目。
 type Watch struct {
 	Symbol   string `json:"symbol"`
@@ -204,6 +211,34 @@ type StressRow struct {
 	LimitLoss float64 `json:"limit_loss"`
 }
 
+// PositionRiskRow 组合风险仪表盘里的单票风险贡献。
+type PositionRiskRow struct {
+	Symbol       string   `json:"symbol"`
+	Name         string   `json:"name"`
+	Sector       string   `json:"sector"`
+	Sleeve       string   `json:"sleeve"`
+	Kind         string   `json:"kind"`
+	Value        float64  `json:"value"`
+	WeightPct    float64  `json:"weight_pct"`
+	Stop         float64  `json:"stop"`
+	StopDistPct  float64  `json:"stop_dist_pct"`
+	RiskCash     float64  `json:"risk_cash"`
+	RiskPct      float64  `json:"risk_pct"`
+	RiskSharePct float64  `json:"risk_share_pct"`
+	Beta         *float64 `json:"beta"`
+	LimitLoss    float64  `json:"limit_loss"`
+}
+
+// SleeveRow 袖套暴露：股票与 ETF/指数基金分开看。
+type SleeveRow struct {
+	Sleeve   string  `json:"sleeve"`
+	Name     string  `json:"name"`
+	Value    float64 `json:"value"`
+	Pct      float64 `json:"pct"`
+	LimitPct float64 `json:"limit_pct"`
+	Count    int     `json:"count"`
+}
+
 // PortfolioRisk 买完之后组合长什么样。
 type PortfolioRisk struct {
 	Equity         float64     `json:"equity"`
@@ -215,6 +250,7 @@ type PortfolioRisk struct {
 	CorrMax        *float64    `json:"corr_max"`
 	CorrPair       string      `json:"corr_pair"`
 	Sectors        []SectorRow `json:"sectors"`
+	Sleeves        []SleeveRow `json:"sleeves"`
 	NominalRisk    float64     `json:"nominal_risk"`
 	NominalPct     float64     `json:"nominal_pct"`
 	ActualRisk     float64     `json:"actual_risk"`
@@ -225,6 +261,24 @@ type PortfolioRisk struct {
 	StressRows     []StressRow `json:"stress_rows"`
 	Events         []string    `json:"events"`
 	Warnings       []string    `json:"warnings"`
+
+	// 风险预算与集中度
+	RiskBudget    float64           `json:"risk_budget"`
+	RiskBudgetPct float64           `json:"risk_budget_pct"`
+	RiskUsedPct   float64           `json:"risk_used_pct"`
+	RiskAvailable float64           `json:"risk_available"`
+	Positions     []PositionRiskRow `json:"positions"`
+	TopWeightPct  float64           `json:"top_weight_pct"`
+	TopName       string            `json:"top_name"`
+	HHI           float64           `json:"hhi"`
+	EffectiveN    float64           `json:"effective_n"`
+	MaxSinglePct  float64           `json:"max_single_pct"`
+	MaxSectorPct  float64           `json:"max_sector_pct"`
+	MaxGrossPct   float64           `json:"max_gross_pct"`
+	CashFloorPct  float64           `json:"cash_floor_pct"`
+	Drawdown      float64           `json:"drawdown"`
+	DDHalfPct     float64           `json:"dd_half_pct"`
+	DDHaltPct     float64           `json:"dd_halt_pct"`
 }
 
 // Plan 次日操作计划。

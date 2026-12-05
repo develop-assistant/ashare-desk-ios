@@ -16,7 +16,7 @@ import (
 )
 
 // Version 与 iOS 关于页一致。
-const Version = "1.0.0"
+const Version = "1.1.0"
 
 // Mobile App 的 Go 门面。一个 App 实例只创建一个。
 type Mobile struct {
@@ -118,6 +118,17 @@ func (m *Mobile) Backtest(years float64, start, end string, refresh bool) string
 		return errJSON(err)
 	}
 	return okJSON(map[string]any{"result": result, "text": text})
+}
+
+// PortfolioDashboard 返回当前持仓的组合风险仪表盘。只读，不修改账本。
+func (m *Mobile) PortfolioDashboard(refresh bool) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	risk, text, err := m.desk.PortfolioDashboard(refresh)
+	if err != nil {
+		return errJSON(err)
+	}
+	return okJSON(map[string]any{"risk": risk, "text": text})
 }
 
 // Screen 从内置观察池或用户代码中筛选候选。

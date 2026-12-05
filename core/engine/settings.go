@@ -57,6 +57,11 @@ type Settings struct {
 	PortfolioCorrWarn   float64 `json:"portfolio_corr_warn"`
 	PortfolioGap        float64 `json:"portfolio_gap"`
 	PortfolioStressWarn float64 `json:"portfolio_stress_warn"`
+	PortfolioRiskBudget float64 `json:"portfolio_risk_budget"`
+
+	ETFMaxPct       float64 `json:"etf_max_pct"`
+	ETFMaxPositions int     `json:"etf_max_positions"`
+	ETFRiskScale    float64 `json:"etf_risk_scale"`
 
 	ScreenDays           int     `json:"screen_days"`
 	ScreenMinHistory     int     `json:"screen_min_history"`
@@ -135,6 +140,11 @@ func DefaultSettings() Settings {
 		PortfolioCorrWarn:   0.7,
 		PortfolioGap:        0.05,
 		PortfolioStressWarn: 0.08,
+		PortfolioRiskBudget: 0.04,
+
+		ETFMaxPct:       0.35,
+		ETFMaxPositions: 2,
+		ETFRiskScale:    0.6,
 
 		ScreenDays:           250,
 		ScreenMinHistory:     500,
@@ -277,6 +287,18 @@ func (s *Settings) normalize() {
 	}
 	if s.MinCommission < 0 {
 		s.MinCommission = d.MinCommission
+	}
+	if s.PortfolioRiskBudget <= 0 || s.PortfolioRiskBudget > 0.5 {
+		s.PortfolioRiskBudget = d.PortfolioRiskBudget
+	}
+	if s.ETFMaxPct <= 0 || s.ETFMaxPct > 1 {
+		s.ETFMaxPct = d.ETFMaxPct
+	}
+	if s.ETFMaxPositions <= 0 {
+		s.ETFMaxPositions = d.ETFMaxPositions
+	}
+	if s.ETFRiskScale <= 0 || s.ETFRiskScale > 1 {
+		s.ETFRiskScale = d.ETFRiskScale
 	}
 }
 

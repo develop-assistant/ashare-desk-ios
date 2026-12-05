@@ -51,6 +51,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    numberRow("组合风险预算", text: $draft.portfolioRiskBudgetPct, suffix: "%")
+                } header: {
+                    Text("组合风险")
+                } footer: {
+                    Text("组合风险预算按所有持仓止损到现价的名义风险计算。")
+                }
+
+                Section {
                     numberRow("开盘偏离放弃", text: $draft.maxGapPct, suffix: "%")
                     numberRow("行情过期", text: $draft.staleDays, suffix: "天")
                     numberRow("时间止损", text: $draft.timeStopDays, suffix: "天")
@@ -162,7 +170,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("版本", value: "1.0.0")
+                    LabeledContent("版本", value: "1.1.0")
                     LabeledContent("内核", value: "Go / gomobile")
                     Text("研究工具，不构成投资建议。所有交易由使用人自行决策并承担结果。")
                         .font(.caption)
@@ -232,6 +240,7 @@ struct SettingsView: View {
             "max_stop_pct": draft.double(draft.maxStopPct, fallback: 8) / 100,
             "min_r": draft.double(draft.minR, fallback: 1.8),
             "min_ev": draft.double(draft.minEV, fallback: 66),
+            "portfolio_risk_budget": draft.double(draft.portfolioRiskBudgetPct, fallback: 4) / 100,
             "max_gap": draft.double(draft.maxGapPct, fallback: 1.5) / 100,
             "stale_days": draft.int(draft.staleDays, fallback: 7),
             "time_stop_days": draft.int(draft.timeStopDays, fallback: 12),
@@ -331,6 +340,7 @@ private struct SettingsDraft {
     var maxStopPct = "8"
     var minR = "1.8"
     var minEV = "66"
+    var portfolioRiskBudgetPct = "4"
     var maxGapPct = "1.5"
     var staleDays = "7"
     var timeStopDays = "12"
@@ -365,6 +375,7 @@ private struct SettingsDraft {
         maxStopPct = SettingsDraft.plain(settings.maxStopPct * 100)
         minR = SettingsDraft.plain(settings.minR)
         minEV = SettingsDraft.plain(settings.minEv)
+        portfolioRiskBudgetPct = SettingsDraft.plain(settings.portfolioRiskBudget * 100)
         maxGapPct = SettingsDraft.plain(settings.maxGap * 100)
         staleDays = "\(settings.staleDays)"
         timeStopDays = "\(settings.timeStopDays)"

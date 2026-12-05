@@ -633,6 +633,7 @@ weight        = count / (count + priorTrades)
 | `portfolio_corr_warn` | 0.7 | 平均相关性预警线 |
 | `portfolio_gap` | 0.05 | 跳空压力测试幅度 |
 | `portfolio_stress_warn` | 0.08 | 跌停情景亏损预警 |
+| `portfolio_risk_budget` | 0.04 | 组合名义止损风险预算（占权益） |
 | `screen_days` | 250 | 筛选回看天数 |
 | `screen_min_history` | 500 | 最少历史 K 线 |
 | `screen_min_listing_days` | 730 | 最少上市天数 |

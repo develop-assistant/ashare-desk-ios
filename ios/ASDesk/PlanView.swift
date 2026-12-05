@@ -6,6 +6,7 @@ struct PlanView: View {
     @State private var cardQuery = ""
     @State private var showBacktest = false
     @State private var showIntraday = false
+    @State private var showPortfolio = false
 
     private var plan: Plan? { model.state?.plan }
     private var status: StatusSnapshot? { model.state?.status }
@@ -58,8 +59,11 @@ struct PlanView: View {
                         Button { cardQuery = ""; showCardSheet = true } label: {
                             Label("信号卡", systemImage: "rectangle.and.text.magnifyingglass")
                         }
+                        Button { showPortfolio = true } label: {
+                            Label("组合风险仪表盘", systemImage: "shield.lefthalf.filled")
+                        }
                         Button { showIntraday = true } label: {
-                            Label("盘中风控", systemImage: "shield.lefthalf.filled")
+                            Label("盘中风控", systemImage: "bell.badge")
                         }
                         Button { showBacktest = true } label: {
                             Label("历史回测", systemImage: "chart.xyaxis.line")
@@ -79,6 +83,10 @@ struct PlanView: View {
             }
             .sheet(isPresented: $showIntraday) {
                 IntradayView()
+                    .environmentObject(model)
+            }
+            .sheet(isPresented: $showPortfolio) {
+                PortfolioDashboardView()
                     .environmentObject(model)
             }
         }
@@ -220,6 +228,45 @@ struct PlanView: View {
                 MetricTile(label: "名义止损", value: Fmt.pct(risk.nominalPct))
                 MetricTile(label: "跌停情景", value: Fmt.pct(risk.actualPct))
                 MetricTile(label: "跳空情景", value: Fmt.pct(risk.gapPct))
+            }
+            if let used = risk.riskUsedPct {
+                HStack {
+                    Text("风险预算已用 \(Fmt.pct(used)) · \(Fmt.money(risk.nominalRisk)) / \(Fmt.money(risk.riskBudget))")
+                        .font(.caption)
+                        .foregroundStyle(used > 100 ? Theme.gold : .secondary)
+                    Spacer()
+                    Text("最大单票 \(Fmt.pct(risk.topWeightPct))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if let sleeves = risk.sleeves, !sleeves.isEmpty {
+                HStack(spacing: 10) {
+                    ForEach(sleeves) { row in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.name).font(.caption2).foregroundStyle(.secondary)
+                            Text("\(Fmt.pct(row.pct)) / \(Fmt.pct(row.limitPct))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(row.pct > row.limitPct + 0.1 ? Theme.gold : .primary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            if let positions = risk.positions, !positions.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("单票风险贡献").font(.caption).foregroundStyle(.secondary)
+                    ForEach(positions.prefix(4)) { row in
+                        HStack {
+                            Text("\(row.name) \(row.symbol)").font(.caption2)
+                            Text(row.kind).font(.caption2).foregroundStyle(.tertiary)
+                            Spacer()
+                            Text("\(Fmt.pct(row.weightPct)) · \(Fmt.pct(row.riskSharePct))")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
             if let sectors = risk.sectors, !sectors.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {

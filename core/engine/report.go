@@ -97,8 +97,24 @@ func FormatPortfolio(risk PortfolioRisk) []string {
 	}
 	lines = append(lines, fmt.Sprintf("名义止损风险 ¥%.0f（%.1f%%）；跌停情景 ¥%.0f（%.1f%%），差额 ¥%.0f",
 		risk.NominalRisk, risk.NominalPct, risk.ActualRisk, risk.ActualPct, math.Max(risk.ActualRisk-risk.NominalRisk, 0)))
+	if risk.RiskBudget > 0 {
+		lines = append(lines, fmt.Sprintf("风险预算 ¥%.0f（%.1f%%），已用 %.1f%%，剩余 ¥%.0f",
+			risk.RiskBudget, risk.RiskBudgetPct, risk.RiskUsedPct, risk.RiskAvailable))
+	}
 	lines = append(lines, fmt.Sprintf("跳空 %.1f%% 情景亏损 ¥%.0f（%.1f%% 权益）",
 		risk.GapScenarioPct, risk.GapRisk, risk.GapPct))
+	if risk.TopName != "" {
+		lines = append(lines, fmt.Sprintf("最大单票 %s 占 %.1f%%；有效持仓 %.1f 只（集中度 HHI %.3f）",
+			risk.TopName, risk.TopWeightPct, risk.EffectiveN, risk.HHI))
+	}
+	if len(risk.Sleeves) > 0 {
+		parts := []string{}
+		for _, row := range risk.Sleeves {
+			parts = append(parts, fmt.Sprintf("%s %.1f%%（上限 %.0f%%，%d 只）",
+				row.Name, row.Pct, row.LimitPct, row.Count))
+		}
+		lines = append(lines, "袖套："+strings.Join(parts, "；"))
+	}
 	if len(risk.Sectors) > 0 {
 		parts := []string{}
 		for i, row := range risk.Sectors {
@@ -112,6 +128,20 @@ func FormatPortfolio(risk PortfolioRisk) []string {
 	if len(risk.StressRows) > 0 {
 		top := risk.StressRows[0]
 		lines = append(lines, fmt.Sprintf("最大跌停暴露：%s(%s) ¥%.0f（%s）", top.Name, top.Symbol, top.LimitLoss, top.Kind))
+	}
+	if len(risk.Positions) > 0 {
+		lines = append(lines, "单票风险贡献：")
+		for i, row := range risk.Positions {
+			if i >= 6 {
+				break
+			}
+			beta := "—"
+			if row.Beta != nil {
+				beta = fmt.Sprintf("%.2f", *row.Beta)
+			}
+			lines = append(lines, fmt.Sprintf("- %s(%s) %s 仓位 %.1f%%，止损风险 ¥%.0f（占组合 %.1f%%），Beta %s",
+				row.Name, row.Symbol, row.Kind, row.WeightPct, row.RiskCash, row.RiskSharePct, beta))
+		}
 	}
 	for _, item := range risk.Events {
 		lines = append(lines, "事件："+item)

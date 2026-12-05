@@ -266,7 +266,7 @@ func stressTest(positions []Position, entries []Order, frames map[string]*Frame,
 
 // AssessPortfolio 计算买完之后组合 Beta、相关性、行业暴露与压力测试。
 func AssessPortfolio(positions []Position, entries []Order, frames map[string]*Frame,
-	index *Frame, equity float64, s Settings, events map[string][]EventRisk) PortfolioRisk {
+	index *Frame, equity float64, s Settings, events map[string][]EventRisk, drawdown float64) PortfolioRisk {
 	risk := PortfolioRisk{Equity: round2(equity)}
 	sectors, gross := sectorExposure(positions, entries, frames, equity)
 	risk.Sectors = sectors
@@ -275,6 +275,7 @@ func AssessPortfolio(positions []Position, entries []Order, frames map[string]*F
 		risk.GrossPct = round2(gross / equity * 100)
 	}
 	risk.CashPct = round2(100 - risk.GrossPct)
+	risk.Sleeves = sleeveExposure(positions, entries, frames, equity, s)
 
 	symbols := []string{}
 	seen := map[string]bool{}
@@ -331,6 +332,33 @@ func AssessPortfolio(positions []Position, entries []Order, frames map[string]*F
 	}
 	risk.StressRows = rows
 
+	risk.MaxSinglePct = round2(s.MaxSingle * 100)
+	risk.MaxSectorPct = round2(s.MaxSector * 100)
+	risk.MaxGrossPct = round2(s.MaxGross * 100)
+	risk.CashFloorPct = round2(s.CashFloor * 100)
+	risk.DDHalfPct = round2(s.DDHalf * 100)
+	risk.DDHaltPct = round2(s.DDHalt * 100)
+	risk.Drawdown = round4(drawdown)
+	risk.RiskBudgetPct = round2(s.PortfolioRiskBudget * 100)
+	risk.RiskBudget = round2(equity * s.PortfolioRiskBudget)
+	if risk.RiskBudget > 0 {
+		risk.RiskUsedPct = round2(risk.NominalRisk / risk.RiskBudget * 100)
+	}
+	risk.RiskAvailable = round2(math.Max(risk.RiskBudget-risk.NominalRisk, 0))
+	risk.Positions = positionRiskRows(positions, entries, frames, index, equity, s)
+	for _, row := range risk.Positions {
+		weight := row.WeightPct / 100
+		risk.HHI += weight * weight
+		if row.WeightPct > risk.TopWeightPct {
+			risk.TopWeightPct = row.WeightPct
+			risk.TopName = row.Name + "(" + row.Symbol + ")"
+		}
+	}
+	risk.HHI = round4(risk.HHI)
+	if risk.HHI > 0 {
+		risk.EffectiveN = round2(1 / risk.HHI)
+	}
+
 	for _, pos := range positions {
 		hard := BlockEvents(events[pos.Symbol])
 		if len(hard) > 0 {
@@ -351,10 +379,147 @@ func AssessPortfolio(positions []Position, entries []Order, frames map[string]*F
 	if risk.ActualPct > s.PortfolioStressWarn*100 {
 		risk.Warnings = append(risk.Warnings, "跌停情景亏损 "+f1(risk.ActualPct)+"%，超过 "+percent1(s.PortfolioStressWarn)+" 预警线")
 	}
+	if risk.RiskBudget > 0 && risk.NominalRisk > risk.RiskBudget {
+		risk.Warnings = append(risk.Warnings, "名义止损风险 ¥"+f0(risk.NominalRisk)+" 超过预算 ¥"+f0(risk.RiskBudget)+"（"+f1(risk.RiskUsedPct)+"%），先减风险再加仓")
+	}
+	if risk.TopWeightPct > s.MaxSingle*100 {
+		risk.Warnings = append(risk.Warnings, "单票 "+risk.TopName+" 占权益 "+f1(risk.TopWeightPct)+"%，超过 "+percent0(s.MaxSingle)+" 上限")
+	}
+	if risk.EffectiveN > 0 && risk.EffectiveN < 2 && len(risk.Positions) >= 2 {
+		risk.Warnings = append(risk.Warnings, "有效持仓仅 "+f1(risk.EffectiveN)+" 只，仓位集中在少数标的上")
+	}
+	if risk.CashPct < s.CashFloor*100-0.1 {
+		risk.Warnings = append(risk.Warnings, "现金 "+f1(risk.CashPct)+"%，低于 "+percent0(s.CashFloor)+" 底线")
+	}
+	for _, row := range risk.Sleeves {
+		if row.Sleeve == SleeveETF && row.Pct > row.LimitPct+0.1 {
+			risk.Warnings = append(risk.Warnings, "ETF/指数袖套 "+f1(row.Pct)+"%，超过 "+f1(row.LimitPct)+" 上限")
+		}
+	}
+	if drawdown <= -s.DDHalt {
+		risk.Warnings = append(risk.Warnings, "账户回撤 "+f1(-drawdown*100)+"%，达到熔断线，停止新开仓")
+	} else if drawdown <= -s.DDHalf {
+		risk.Warnings = append(risk.Warnings, "账户回撤 "+f1(-drawdown*100)+"%，新开仓风险预算减半")
+	}
 	if len(risk.Events) > 0 {
 		risk.Warnings = append(risk.Warnings, "持仓存在硬风险事件，先确认再谈加仓")
 	}
 	return risk
+}
+
+func f0(v float64) string { return trimFloat(v, 0) }
+
+func sleeveExposure(positions []Position, entries []Order, frames map[string]*Frame, equity float64, s Settings) []SleeveRow {
+	values := map[string]float64{}
+	counts := map[string]int{}
+	for _, pos := range positions {
+		key := SleeveOf(pos.Symbol, pos.Name)
+		values[key] += positionValue(pos, frames)
+		counts[key]++
+	}
+	for _, order := range entries {
+		key := SleeveOf(order.Symbol, order.Name)
+		values[key] += float64(order.Qty) * order.RefPrice
+		counts[key]++
+	}
+	rows := []SleeveRow{}
+	for _, key := range []string{SleeveStock, SleeveETF} {
+		value, ok := values[key]
+		if !ok {
+			continue
+		}
+		name := "股票"
+		limit := s.MaxGross * 100
+		if key == SleeveETF {
+			name = "ETF/指数"
+			limit = s.ETFMaxPct * 100
+		}
+		pct := 0.0
+		if equity > 0 {
+			pct = round2(value / equity * 100)
+		}
+		rows = append(rows, SleeveRow{
+			Sleeve: key, Name: name, Value: round2(value), Pct: pct,
+			LimitPct: round2(limit), Count: counts[key],
+		})
+	}
+	return rows
+}
+
+func positionRiskRows(positions []Position, entries []Order, frames map[string]*Frame,
+	index *Frame, equity float64, s Settings) []PositionRiskRow {
+	rows := []PositionRiskRow{}
+	for _, pos := range positions {
+		price := positionPrice(pos, frames)
+		value := price * float64(pos.Qty)
+		riskCash := 0.0
+		if pos.Stop > 0 && price > pos.Stop {
+			riskCash = (price - pos.Stop) * float64(pos.Qty)
+		}
+		beta, _ := BetaCorr(frames[pos.Symbol], index, s.PortfolioBetaBars)
+		rows = append(rows, PositionRiskRow{
+			Symbol: pos.Symbol, Name: pos.Name, Sector: pos.Sector,
+			Sleeve: SleeveOf(pos.Symbol, pos.Name), Kind: "持仓",
+			Value: round2(value), Stop: round2(pos.Stop),
+			StopDistPct: stopDistance(price, pos.Stop),
+			RiskCash:    round2(riskCash), Beta: roundPtr(beta),
+			LimitLoss: round2(price * LimitRate(pos.Symbol, pos.Name) * float64(pos.Qty)),
+		})
+	}
+	for _, order := range entries {
+		value := order.RefPrice * float64(order.Qty)
+		rows = append(rows, PositionRiskRow{
+			Symbol: order.Symbol, Name: order.Name, Sector: order.Sector,
+			Sleeve: SleeveOf(order.Symbol, order.Name), Kind: "计划买入",
+			Value: round2(value), Stop: round2(order.Stop),
+			StopDistPct: stopDistance(order.RefPrice, order.Stop),
+			RiskCash:    round2(math.Max(order.RiskCash, 0)),
+			LimitLoss:   round2(order.RefPrice * LimitRate(order.Symbol, order.Name) * float64(order.Qty)),
+		})
+	}
+	totalRisk := 0.0
+	for _, row := range rows {
+		totalRisk += row.RiskCash
+	}
+	for i := range rows {
+		if equity > 0 {
+			rows[i].WeightPct = round2(rows[i].Value / equity * 100)
+			rows[i].RiskPct = round2(rows[i].RiskCash / equity * 100)
+		}
+		if totalRisk > 0 {
+			rows[i].RiskSharePct = round2(rows[i].RiskCash / totalRisk * 100)
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].RiskCash > rows[j].RiskCash })
+	return rows
+}
+
+func positionPrice(pos Position, frames map[string]*Frame) float64 {
+	if f := frames[pos.Symbol]; f != nil && f.Len() > 0 {
+		return f.Last("close")
+	}
+	if pos.LastPrice > 0 {
+		return pos.LastPrice
+	}
+	if pos.EntryPrice > 0 {
+		return pos.EntryPrice
+	}
+	return pos.AvgCost
+}
+
+func stopDistance(price, stop float64) float64 {
+	if price <= 0 || stop <= 0 || stop >= price {
+		return 0
+	}
+	return round2((price - stop) / price * 100)
+}
+
+func roundPtr(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	r := round2(*v)
+	return &r
 }
 
 func f1(v float64) string { return trimFloat(v, 1) }
@@ -362,7 +527,10 @@ func f2(v float64) string { return trimFloat(v, 2) }
 
 func trimFloat(v float64, digits int) string {
 	format := "%.1f"
-	if digits == 2 {
+	switch digits {
+	case 0:
+		format = "%.0f"
+	case 2:
 		format = "%.2f"
 	}
 	if math.IsNaN(v) {

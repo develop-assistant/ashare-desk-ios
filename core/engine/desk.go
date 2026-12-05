@@ -270,7 +270,7 @@ func Decide(args DecideArgs) DecideResult {
 	if allow {
 		workingScale = scale
 	}
-	riskBook := AssessPortfolio(positions, entries, args.Frames, args.Index, equity, settings, events)
+	riskBook := AssessPortfolio(positions, entries, args.Frames, args.Index, equity, settings, events, drawdown)
 	advice := []StopAdvice{}
 	for _, pos := range positions {
 		if f := args.Frames[pos.Symbol]; f != nil && f.Len() > 0 {

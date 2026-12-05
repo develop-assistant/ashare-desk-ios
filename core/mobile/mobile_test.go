@@ -278,6 +278,30 @@ func TestBackupUndoAndUpdatePositionBridge(t *testing.T) {
 	}
 }
 
+func TestPortfolioDashboardEmptyDoesNotTouchNetwork(t *testing.T) {
+	m, err := NewMobile(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewMobile: %v", err)
+	}
+	env := decodeEnvelope(t, m.PortfolioDashboard(false))
+	if !env.OK {
+		t.Fatalf("PortfolioDashboard: %s", env.Message)
+	}
+	var data struct {
+		Risk engine.PortfolioRisk `json:"risk"`
+		Text string               `json:"text"`
+	}
+	if err := json.Unmarshal(env.Data, &data); err != nil {
+		t.Fatalf("decode dashboard: %v", err)
+	}
+	if data.Risk.RiskBudget <= 0 {
+		t.Fatalf("空仓也应有风险预算: %+v", data.Risk)
+	}
+	if strings.TrimSpace(data.Text) == "" {
+		t.Fatal("仪表盘文本为空")
+	}
+}
+
 func deskPosition(items []engine.Position, symbol string) (engine.Position, bool) {
 	for _, item := range items {
 		if item.Symbol == symbol {

@@ -23,6 +23,9 @@ final class AppModel: ObservableObject {
     @Published var intraday: IntradayResult?
     @Published var backtest: BacktestResult?
     @Published var backtestText = ""
+    @Published var portfolioDashboard: PortfolioRisk?
+    @Published var portfolioDashboardText = ""
+    @Published var portfolioDashboardLoading = false
     @Published var screenResult: ScreenResult?
     @Published var screenText = ""
     @Published var notificationsEnabled = false
@@ -398,6 +401,24 @@ final class AppModel: ObservableObject {
                     let payload: BacktestPayload = try Bridge.decode(raw, as: BacktestPayload.self)
                     self.backtest = payload.result
                     self.backtestText = payload.text
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    func loadPortfolioDashboard(refresh: Bool) {
+        guard let bridge else { return }
+        portfolioDashboardLoading = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.portfolioDashboard(refresh)
+            DispatchQueue.main.async {
+                self.portfolioDashboardLoading = false
+                do {
+                    let payload: PortfolioDashboardPayload = try Bridge.decode(raw, as: PortfolioDashboardPayload.self)
+                    self.portfolioDashboard = payload.risk
+                    self.portfolioDashboardText = payload.text
                 } catch {
                     self.present(error)
                 }

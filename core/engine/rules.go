@@ -101,6 +101,16 @@ func IsFundSymbol(symbol string) bool {
 	return false
 }
 
+// SleeveOf 判断标的属于股票袖套还是 ETF/指数基金袖套。
+//
+// 场内基金统一按 ETF 袖套处理；指数本身不直接交易，只作为基准。
+func SleeveOf(symbol, name string) string {
+	if IsFundSymbol(symbol) {
+		return SleeveETF
+	}
+	return SleeveStock
+}
+
 // IsSTName 只按名称判断 ST/*ST。代码本身不携带 ST 状态。
 func IsSTName(name string) bool {
 	return strings.Contains(strings.ToUpper(strings.TrimSpace(name)), "ST")

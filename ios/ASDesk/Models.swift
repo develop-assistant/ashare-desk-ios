@@ -36,6 +36,7 @@ struct Settings: Codable {
     var maxStopPct: Double
     var minR: Double
     var minEv: Double
+    var portfolioRiskBudget: Double
     var topN: Int
     var ddHalf: Double
     var ddHalt: Double
@@ -236,6 +237,34 @@ struct StressRow: Codable, Identifiable {
     var id: String { "\(kind)-\(symbol)" }
 }
 
+struct PositionRiskRow: Codable, Identifiable {
+    var symbol: String
+    var name: String
+    var sector: String
+    var sleeve: String?
+    var kind: String
+    var value: Double
+    var weightPct: Double
+    var stop: Double
+    var stopDistPct: Double
+    var riskCash: Double
+    var riskPct: Double
+    var riskSharePct: Double
+    var beta: Double?
+    var limitLoss: Double
+    var id: String { "\(kind)-\(symbol)" }
+}
+
+struct SleeveRow: Codable, Identifiable {
+    var sleeve: String
+    var name: String
+    var value: Double
+    var pct: Double
+    var limitPct: Double
+    var count: Int
+    var id: String { sleeve }
+}
+
 struct PortfolioRisk: Codable {
     var equity: Double?
     var gross: Double?
@@ -246,6 +275,7 @@ struct PortfolioRisk: Codable {
     var corrMax: Double?
     var corrPair: String?
     var sectors: [SectorRow]?
+    var sleeves: [SleeveRow]?
     var nominalRisk: Double?
     var nominalPct: Double?
     var actualRisk: Double?
@@ -256,6 +286,22 @@ struct PortfolioRisk: Codable {
     var stressRows: [StressRow]?
     var events: [String]?
     var warnings: [String]?
+    var riskBudget: Double?
+    var riskBudgetPct: Double?
+    var riskUsedPct: Double?
+    var riskAvailable: Double?
+    var positions: [PositionRiskRow]?
+    var topWeightPct: Double?
+    var topName: String?
+    var hhi: Double?
+    var effectiveN: Double?
+    var maxSinglePct: Double?
+    var maxSectorPct: Double?
+    var maxGrossPct: Double?
+    var cashFloorPct: Double?
+    var drawdown: Double?
+    var ddHalfPct: Double?
+    var ddHaltPct: Double?
 }
 
 struct MarketState: Codable {
@@ -608,6 +654,11 @@ struct TargetAdvicePayload: Codable {
 
 struct BacktestPayload: Codable {
     var result: BacktestResult
+    var text: String
+}
+
+struct PortfolioDashboardPayload: Codable {
+    var risk: PortfolioRisk
     var text: String
 }
 
