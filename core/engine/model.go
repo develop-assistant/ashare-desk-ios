@@ -71,7 +71,7 @@ type Position struct {
 	Strategy   string  `json:"strategy"`
 	OpenedOn   string  `json:"opened_on"`
 	EntryPrice float64 `json:"entry_price"`
-	HalfTaken  bool    `json:"half_taken"`
+	HalfTaken  bool    `json:"half_taken"` // 已按目标或盈利减仓，启用保本与移动止损
 	CostTotal  float64 `json:"cost_total"`
 	LastPrice  float64 `json:"last_price"`
 	QuoteTime  string  `json:"quote_time,omitempty"`

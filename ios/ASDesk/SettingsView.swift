@@ -177,7 +177,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("版本", value: "1.1.1")
+                    LabeledContent("版本", value: "1.1.2")
                     LabeledContent("内核", value: "Go / gomobile")
                     Text("研究工具，不构成投资建议。所有交易由使用人自行决策并承担结果。")
                         .font(.caption)

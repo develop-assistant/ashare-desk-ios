@@ -312,12 +312,25 @@ func recordSell(store *Store, s Settings, watchlist []Watch, m []string, today s
 	pos.CostTotal = math.Max(0, pos.CostTotal-basis)
 	extra := ""
 	if qtyText != "全部" && pos.Qty > 0 {
-		pos.HalfTaken = true
-		pos.Stop = round2(math.Max(pos.Stop, pos.EntryPrice))
+		cost := pos.EntryPrice
+		if cost <= 0 {
+			cost = pos.AvgCost
+		}
 		pos.AvgCost = pos.CostTotal / float64(pos.Qty)
 		pos.LastPrice = price
+		// 只有卖价不低于成本时才切到保本/移动止损。
+		// 亏损减仓时把止损抬到成本，会高于现价，下一份计划会直接把
+		// 剩余仓位清掉，变成“减仓即清仓”。亏损减仓只降敞口，止损不动。
+		if cost > 0 && price >= cost {
+			pos.HalfTaken = true
+			pos.Stop = round2(math.Max(pos.Stop, cost))
+			extra = fmt.Sprintf(" 剩余 %d 股，止损上移到 %.2f。", pos.Qty, pos.Stop)
+		} else if pos.Stop > 0 {
+			extra = fmt.Sprintf(" 剩余 %d 股，卖价低于成本，止损保持 %.2f，不强制保本。", pos.Qty, pos.Stop)
+		} else {
+			extra = fmt.Sprintf(" 剩余 %d 股，卖价低于成本，不设置保本止损。", pos.Qty)
+		}
 		_ = store.UpsertPosition(pos)
-		extra = fmt.Sprintf(" 剩余 %d 股，止损上移到 %.2f。", pos.Qty, pos.Stop)
 	} else {
 		_ = store.RemovePosition(w.Symbol)
 	}
