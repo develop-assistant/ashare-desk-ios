@@ -8,7 +8,7 @@ struct ScreenView: View {
     @State private var days = "250"
     @State private var top = "10"
     @State private var limit = ""
-    @State private var refresh = true
+    @State private var refresh = false
 
     var body: some View {
         NavigationStack {
@@ -30,7 +30,7 @@ struct ScreenView: View {
                     } else {
                         EmptyHint(icon: "line.3.horizontal.decrease.circle",
                                   title: "候选筛选",
-                                  message: "从内置观察池或你给的代码里筛出趋势、流动性和相关性都合格的候选。筛选不是买入信号。")
+                                  message: "从沪深300+中证500 或你给的代码里筛出趋势、流动性和相关性都合格的候选。筛选不是买入信号。")
                     }
                 }
                 .padding(16)
@@ -48,7 +48,7 @@ struct ScreenView: View {
 
     private var inputs: some View {
         SectionCard(title: "范围") {
-            TextField("代码，逗号分隔；留空使用内置观察池", text: $symbols, axis: .vertical)
+            TextField("代码，逗号分隔；留空使用沪深300+中证500", text: $symbols, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(2...4)
             HStack(spacing: 12) {
@@ -61,13 +61,14 @@ struct ScreenView: View {
                 model.screenResult = nil
                 model.screenText = ""
                 model.runScreen(symbols: symbols, days: Int(days) ?? 250,
-                                top: Int(top) ?? 10, limit: Int(limit) ?? 0)
+                                top: Int(top) ?? 10, limit: Int(limit) ?? 0,
+                                refresh: refresh)
             } label: {
                 Label("开始筛选", systemImage: "play.fill")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            Text("接口不保证能拿到完整指数成分。内置观察池只是兜底，筛选结果不构成推荐。")
+            Text("留空时使用沪深300+中证500 成分，约 800 只；首次筛选需下载日线，可能要几分钟，之后走本地缓存。指数成分接口不可用时自动退回内置观察池。筛选结果不构成推荐。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

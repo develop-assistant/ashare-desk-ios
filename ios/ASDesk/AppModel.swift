@@ -426,11 +426,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func runScreen(symbols: String, days: Int, top: Int, limit: Int) {
+    func runScreen(symbols: String, days: Int, top: Int, limit: Int, refresh: Bool) {
         guard let bridge else { return }
         busy = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let raw = bridge.screen(symbols, days: days, top: top, limit: limit, refresh: true)
+            let raw = bridge.screen(symbols, days: days, top: top, limit: limit, refresh: refresh)
             DispatchQueue.main.async {
                 self.busy = false
                 do {

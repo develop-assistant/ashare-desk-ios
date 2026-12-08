@@ -68,7 +68,8 @@
 | `report.go` | 计划、账本、回测、组合风险文本 |
 | `review.go` | 复盘统计；可选 DeepSeek 解释 |
 | `backtest.go` | 历史回放、成交、基准、滚动窗口、Bootstrap |
-| `screener.go` | 候选筛选 |
+| `screener.go` | 候选筛选；默认股票池来自指数成分 |
+| `universe.go` | 沪深300+中证500 成分获取与 7 天本地缓存 |
 | `status.go` | 一屏状态 |
 | `clock.go` | 固定北京时间；iOS 上 `time.Local` 会被 Go 设成 UTC |
 | `calendar.go` | 交易日历、集合竞价/交易时段判断 |

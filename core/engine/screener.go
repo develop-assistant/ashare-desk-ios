@@ -252,7 +252,7 @@ func amountText(value float64) string {
 	return fmt.Sprintf("%.0f", value)
 }
 
-// Screen 从内置观察池或用户给定代码中筛选候选。
+// Screen 从沪深300+中证500 成分池或用户给定代码中筛选候选。
 func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 	d.mu.Lock()
 	s := d.settings
@@ -264,10 +264,10 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 	}
 	limit := opts.Limit
 	if limit <= 0 {
-		limit = 50
+		limit = 1000
 	}
-	if limit > 500 {
-		limit = 500
+	if limit > 1000 {
+		limit = 1000
 	}
 	top := opts.Top
 	if top <= 0 {
@@ -281,11 +281,16 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 	for _, w := range watchlist {
 		meta[w.Symbol] = w
 	}
+	label := "自定义代码"
+	notes := []string{}
 	if len(opts.Symbols) > 0 {
 		for _, raw := range opts.Symbols {
 			symbol, ok := NormalizeSymbol(raw)
 			if !ok {
 				continue
+			}
+			if len(members) >= limit {
+				break
 			}
 			w, has := meta[symbol]
 			if !has {
@@ -294,14 +299,19 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 			members = append(members, screenMember{Symbol: w.Symbol, Name: w.Name, Exchange: w.Exchange, Sector: w.Sector})
 		}
 	} else {
-		for _, w := range DefaultScreenUniverse {
+		universe := loadScreenUniverse(s, opts.Refresh)
+		label = universe.Label
+		if universe.Note != "" {
+			notes = append(notes, universe.Note)
+		}
+		for _, w := range universe.Members {
 			if len(members) >= limit {
 				break
 			}
 			members = append(members, screenMember{Symbol: w.Symbol, Name: w.Name, Exchange: w.Exchange, Sector: w.Sector})
 		}
 	}
-	result := ScreenResult{IndexLabel: "内置观察池", Days: days, Checked: len(members)}
+	result := ScreenResult{IndexLabel: label, Days: days, Checked: len(members), Notes: notes}
 	if len(members) == 0 {
 		result.Notes = append(result.Notes, "没有可筛选的代码。")
 		return result, nil
@@ -321,6 +331,10 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 	var wg sync.WaitGroup
 	jobs := make(chan screenMember)
 	workers := maxInt(1, s.ScreenWorkers)
+	if len(members) > 200 && workers < 6 {
+		// 指数成分池较大，首次筛选要拉数百只日线；6 路并发通常仍在数据源容忍范围内。
+		workers = 6
+	}
 	historyBars := maxInt(750, days+30)
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
