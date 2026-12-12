@@ -15,7 +15,7 @@ struct IntradayView: View {
                         alerts(result)
                         quotes(result)
                         SectionCard(title: "说明") {
-                            Text("盘中风控只提醒，不自动下单。同样的止损/目标/涨跌停告警每天只发一次。")
+                            Text("盘中风控只提醒，不自动下单。止损按收盘价确认、次日开盘执行；要触线即走，请在券商挂条件单。同样的告警每天只发一次。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

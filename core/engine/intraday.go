@@ -80,7 +80,7 @@ func CheckPositionAlerts(positions []Position, quotes map[string]Quote) []Alert 
 			} else {
 				alerts = append(alerts, Alert{
 					Kind: "stop", Symbol: pos.Symbol, Name: pos.Name,
-					Message: fmt.Sprintf("%s(%s) 触及止损 %.2f，现价 %.2f。按纪律卖出，不补仓、不放大止损。",
+					Message: fmt.Sprintf("%s(%s) 触及止损 %.2f，现价 %.2f。本系统按收盘价确认、次日开盘卖出；要触线即走，请用券商条件单或手动执行，不补仓、不放大止损。",
 						pos.Name, pos.Symbol, pos.Stop, quote.Price),
 				})
 			}
@@ -101,7 +101,7 @@ func CheckPositionAlerts(positions []Position, quotes map[string]Quote) []Alert 
 		if pos.Stop > 0 && quote.Price <= pos.Stop*1.01 {
 			alerts = append(alerts, Alert{
 				Kind: "near_stop", Symbol: pos.Symbol, Name: pos.Name,
-				Message: fmt.Sprintf("%s(%s) 距止损 %.2f 不足 1%%，现价 %.2f。提前准备，不要等破位再慌。",
+				Message: fmt.Sprintf("%s(%s) 距止损 %.2f 不足 1%%，现价 %.2f。提前准备，可先挂好券商条件单，不要等破位再慌。",
 					pos.Name, pos.Symbol, pos.Stop, quote.Price),
 			})
 		}
