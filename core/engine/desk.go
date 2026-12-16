@@ -25,15 +25,12 @@ func MarkEquity(cash float64, positions []Position, frames map[string]*Frame) fl
 	return total
 }
 
-// LossStreak 最近连续亏损的平仓笔数。
+// LossStreak 最近连续亏损的平仓回合数。同一持仓的分批卖出合并为一笔。
 func LossStreak(trades []Trade) int {
+	outcomes := RoundTripOutcomes(trades)
 	streak := 0
-	ordered := orderedTrades(trades)
-	for i := len(ordered) - 1; i >= 0; i-- {
-		if ordered[i].Side != "SELL" || ordered[i].Pnl == nil {
-			continue
-		}
-		if *ordered[i].Pnl < 0 {
+	for i := len(outcomes) - 1; i >= 0; i-- {
+		if outcomes[i].Pnl < 0 {
 			streak++
 		} else {
 			break
@@ -131,9 +128,14 @@ func Decide(args DecideArgs) DecideResult {
 		allow = false
 		blocked = append(blocked, fmt.Sprintf("上一交易日权益下跌 %.1f%%，今天不开新仓", account.DayPnlPct*100))
 	}
-	if account.LossStreak >= settings.LossStreakHalt {
+	lossHalt := EvaluateLossHalt(trades, settings, asof)
+	account.LossStreak = lossHalt.Streak
+	if lossHalt.Halted {
 		allow = false
-		blocked = append(blocked, fmt.Sprintf("连续 %d 笔亏损，先停手", account.LossStreak))
+		blocked = append(blocked, lossHalt.Reason)
+	} else if lossHalt.Probation {
+		scale *= lossHalt.ResumeScale
+		notes = append(notes, lossHalt.Reason)
 	}
 	if !allow {
 		blocked = append(blocked, market.Reason)

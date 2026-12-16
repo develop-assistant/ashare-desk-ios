@@ -75,22 +75,24 @@ type Settings struct {
 	ScreenMaxVol         float64 `json:"screen_max_vol"`
 	ScreenWorkers        int     `json:"screen_workers"`
 
-	TopN              int     `json:"top_n"`
-	DDHalf            float64 `json:"dd_half"`
-	DDHalt            float64 `json:"dd_halt"`
-	DailyLossHalt     float64 `json:"daily_loss_halt"`
-	LossStreakHalt    int     `json:"loss_streak_halt"`
-	TimeStopDays      int     `json:"time_stop_days"`
-	PanicHoldDays     int     `json:"panic_hold_days"`
-	TimeStopMinProfit float64 `json:"time_stop_min_profit"`
-	MinBars           int     `json:"min_bars"`
-	Warmup            int     `json:"warmup"`
-	MaxGap            float64 `json:"max_gap"`
-	StaleDays         int     `json:"stale_days"`
-	NewsMaxAgeDays    int     `json:"news_max_age_days"`
-	EventLookbackDays int     `json:"event_lookback_days"`
-	UnlockWindowDays  int     `json:"unlock_window_days"`
-	UnlockBlockRatio  float64 `json:"unlock_block_ratio"`
+	TopN                  int     `json:"top_n"`
+	DDHalf                float64 `json:"dd_half"`
+	DDHalt                float64 `json:"dd_halt"`
+	DailyLossHalt         float64 `json:"daily_loss_halt"`
+	LossStreakHalt        int     `json:"loss_streak_halt"`
+	LossStreakHaltDays    int     `json:"loss_streak_halt_days"`
+	LossStreakResumeScale float64 `json:"loss_streak_resume_scale"`
+	TimeStopDays          int     `json:"time_stop_days"`
+	PanicHoldDays         int     `json:"panic_hold_days"`
+	TimeStopMinProfit     float64 `json:"time_stop_min_profit"`
+	MinBars               int     `json:"min_bars"`
+	Warmup                int     `json:"warmup"`
+	MaxGap                float64 `json:"max_gap"`
+	StaleDays             int     `json:"stale_days"`
+	NewsMaxAgeDays        int     `json:"news_max_age_days"`
+	EventLookbackDays     int     `json:"event_lookback_days"`
+	UnlockWindowDays      int     `json:"unlock_window_days"`
+	UnlockBlockRatio      float64 `json:"unlock_block_ratio"`
 
 	Commission    float64 `json:"commission"`
 	MinCommission float64 `json:"min_commission"`
@@ -162,22 +164,24 @@ func DefaultSettings() Settings {
 		ScreenMaxVol:         0.45,
 		ScreenWorkers:        3,
 
-		TopN:              3,
-		DDHalf:            0.08,
-		DDHalt:            0.12,
-		DailyLossHalt:     0.025,
-		LossStreakHalt:    4,
-		TimeStopDays:      12,
-		PanicHoldDays:     5,
-		TimeStopMinProfit: 0.015,
-		MinBars:           80,
-		Warmup:            80,
-		MaxGap:            0.015,
-		StaleDays:         7,
-		NewsMaxAgeDays:    5,
-		EventLookbackDays: 7,
-		UnlockWindowDays:  30,
-		UnlockBlockRatio:  0.05,
+		TopN:                  3,
+		DDHalf:                0.08,
+		DDHalt:                0.12,
+		DailyLossHalt:         0.025,
+		LossStreakHalt:        4,
+		LossStreakHaltDays:    3,
+		LossStreakResumeScale: 0.5,
+		TimeStopDays:          12,
+		PanicHoldDays:         5,
+		TimeStopMinProfit:     0.015,
+		MinBars:               80,
+		Warmup:                80,
+		MaxGap:                0.015,
+		StaleDays:             7,
+		NewsMaxAgeDays:        5,
+		EventLookbackDays:     7,
+		UnlockWindowDays:      30,
+		UnlockBlockRatio:      0.05,
 
 		Commission:    0.0001,
 		MinCommission: 1.0,
@@ -319,6 +323,12 @@ func (s *Settings) normalize() {
 	}
 	if s.ETFRiskScale <= 0 || s.ETFRiskScale > 1 {
 		s.ETFRiskScale = d.ETFRiskScale
+	}
+	if s.LossStreakHaltDays <= 0 || s.LossStreakHaltDays > 60 {
+		s.LossStreakHaltDays = d.LossStreakHaltDays
+	}
+	if s.LossStreakResumeScale <= 0 || s.LossStreakResumeScale > 1 {
+		s.LossStreakResumeScale = d.LossStreakResumeScale
 	}
 }
 

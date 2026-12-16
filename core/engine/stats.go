@@ -27,23 +27,7 @@ func orderedTrades(trades []Trade) []Trade {
 	return out
 }
 
-func tradeStreak(group []Trade) int {
-	streak := 0
-	ordered := orderedTrades(group)
-	for i := len(ordered) - 1; i >= 0; i-- {
-		if ordered[i].Pnl == nil {
-			continue
-		}
-		if *ordered[i].Pnl < 0 {
-			streak++
-		} else {
-			break
-		}
-	}
-	return streak
-}
-
-func summarizeStrategy(strategy string, group []Trade, s Settings) StrategyStats {
+func summarizeStrategy(strategy string, group []Trade, streak int, s Settings) StrategyStats {
 	count := len(group)
 	wins := []float64{}
 	losses := []float64{}
@@ -109,7 +93,6 @@ func summarizeStrategy(strategy string, group []Trade, s Settings) StrategyStats
 		zero := 0.0
 		profitFactor = &zero
 	}
-	streak := tradeStreak(group)
 	weight := float64(count) / (float64(count) + strength)
 	status := "normal"
 	scale := 1.0
@@ -117,11 +100,11 @@ func summarizeStrategy(strategy string, group []Trade, s Settings) StrategyStats
 	if streak >= maxInt(s.StrategyDisableLosses, 1) {
 		status = "disabled"
 		scale = 0
-		reason = "连续 " + itoa(streak) + " 笔亏损，自动停用新开仓"
+		reason = "连续 " + itoa(streak) + " 个平仓回合亏损，自动停用新开仓"
 	} else if streak >= maxInt(s.StrategyCooloffLosses, 1) {
 		status = "cooloff"
 		scale = math.Min(math.Max(s.StrategyCooloffScale, 0), 1)
-		reason = "连续 " + itoa(streak) + " 笔亏损，风险预算临时打到 " + percent0(scale)
+		reason = "连续 " + itoa(streak) + " 个平仓回合亏损，风险预算临时打到 " + percent0(scale)
 	}
 	return StrategyStats{
 		Strategy: strategy, Name: StrategyLabel(strategy), Count: count,
@@ -142,9 +125,10 @@ func StrategyTable(trades []Trade, s Settings) []StrategyStats {
 		}
 		groups[key] = append(groups[key], t)
 	}
+	streaks := roundTripStreaks(RoundTripOutcomes(trades))
 	rows := []StrategyStats{}
 	for key, group := range groups {
-		rows = append(rows, summarizeStrategy(key, group, s))
+		rows = append(rows, summarizeStrategy(key, group, streaks[key], s))
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if rows[i].Expectancy != rows[j].Expectancy {

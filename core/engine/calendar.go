@@ -79,18 +79,37 @@ func fixedHoliday(day time.Time) bool {
 	return false
 }
 
-// IsTradingDay 判断是否为 A 股交易日。
-func IsTradingDay(settings Settings, day time.Time) bool {
+func isTradingDayWithCalendar(cal TradingCalendar, day time.Time) bool {
 	day = dateOnly(day)
 	if day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
 		return false
 	}
 	key := day.Format("2006-01-02")
-	cal := LoadTradingCalendar(settings)
 	if len(cal.Dates) > 0 && key >= cal.First && key <= cal.Last {
 		return cal.Dates[key]
 	}
 	return !fixedHoliday(day)
+}
+
+// IsTradingDay 判断是否为 A 股交易日。
+func IsTradingDay(settings Settings, day time.Time) bool {
+	return isTradingDayWithCalendar(LoadTradingCalendar(settings), day)
+}
+
+// TradingDaysAfter 统计 (from, to] 之间（不含 from，含 to）的交易日数量。
+func TradingDaysAfter(settings Settings, from, to time.Time) int {
+	from, to = dateOnly(from), dateOnly(to)
+	if !to.After(from) {
+		return 0
+	}
+	cal := LoadTradingCalendar(settings)
+	count := 0
+	for cursor := from.AddDate(0, 0, 1); !cursor.After(to); cursor = cursor.AddDate(0, 0, 1) {
+		if isTradingDayWithCalendar(cal, cursor) {
+			count++
+		}
+	}
+	return count
 }
 
 // IsAuctionTime 9:15-9:25 集合竞价。
