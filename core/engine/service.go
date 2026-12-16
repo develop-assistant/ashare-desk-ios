@@ -306,6 +306,14 @@ func (d *Desk) RecordText(text string, force bool) (string, error) {
 	return msg, nil
 }
 
+// RelinkManualTrades 按历史计划把手工记账的成交重新归因到原策略，只改 Strategy 字段。
+func (d *Desk) RelinkManualTrades() (AttributionResult, error) {
+	d.mu.Lock()
+	s := d.settings
+	d.mu.Unlock()
+	return RelinkManualTrades(d.store, s)
+}
+
 // ApplyCorporateAction 录入并应用一条公司行为。只改本地账本，不向券商发任何指令。
 func (d *Desk) ApplyCorporateAction(input CorporateActionInput) (CorporateAction, string, error) {
 	d.mu.Lock()

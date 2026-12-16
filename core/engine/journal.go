@@ -32,29 +32,6 @@ func FindWatch(watchlist []Watch, text string) (Watch, bool) {
 	return Watch{}, false
 }
 
-func planPayload(store *Store, today string) (Plan, bool) {
-	item, ok := store.LatestPlan()
-	if !ok {
-		return Plan{}, false
-	}
-	plan := item.Plan
-	if plan.AsOf == "" {
-		return plan, true
-	}
-	asof, ok := ParseDate(plan.AsOf)
-	if !ok {
-		return Plan{}, false
-	}
-	t, ok := ParseDate(today)
-	if !ok {
-		t = Now()
-	}
-	if int(dateOnly(t).Sub(dateOnly(asof)).Hours()/24) > 7 {
-		return Plan{}, false
-	}
-	return plan, true
-}
-
 func plannedOrder(plan Plan, side, symbol string) (Order, bool) {
 	items := plan.Entries
 	if side == "SELL" {
@@ -143,8 +120,11 @@ func validatePortfolio(w Watch, qty int, price float64, s Settings, account Acco
 }
 
 var (
-	buyPattern  = regexp.MustCompile(`买了\s*(\S+)\s+(\d+)\s*股\s+([\d.]+)(?:\s*止损\s*([\d.]+))?`)
-	sellPattern = regexp.MustCompile(`卖了\s*(\S+)\s+(全部|\d+)\s*股?\s+([\d.]+)`)
+	buyPattern     = regexp.MustCompile(`买了\s*(\S+)\s+(\d+)\s*股\s+([\d.]+)(.*)`)
+	stopInTail     = regexp.MustCompile(`止损\s*([\d.]+)`)
+	strategyInTail = regexp.MustCompile(`策略\s*([^\s，,；;]+)`)
+	assignPattern  = regexp.MustCompile(`^(?:归因|改策略)\s+(\S+)\s+(\S+)\s*$`)
+	sellPattern    = regexp.MustCompile(`卖了\s*(\S+)\s+(全部|\d+)\s*股?\s+([\d.]+)`)
 )
 
 // RecordText 解析自然语言成交并写入账本。它只记账，不会向券商发单。
@@ -158,6 +138,13 @@ func RecordText(store *Store, s Settings, watchlist []Watch, text string, force 
 		if strings.Contains(raw, word) {
 			return true, today + " 已记下：今天没有成交"
 		}
+	}
+	if m := assignPattern.FindStringSubmatch(raw); m != nil {
+		message, err := AssignManualStrategy(store, watchlist, m[1], m[2])
+		if err != nil {
+			return false, err.Error()
+		}
+		return true, message
 	}
 	if m := buyPattern.FindStringSubmatch(raw); m != nil {
 		return recordBuy(store, s, watchlist, m, today, force)
@@ -176,8 +163,23 @@ func recordBuy(store *Store, s Settings, watchlist []Watch, m []string, today st
 	qty, _ := strconv.Atoi(m[2])
 	price := atof(m[3])
 	stopText := ""
+	strategyText := ""
 	if len(m) > 4 {
-		stopText = m[4]
+		tail := m[4]
+		if sm := stopInTail.FindStringSubmatch(tail); sm != nil {
+			stopText = sm[1]
+		}
+		if sm := strategyInTail.FindStringSubmatch(tail); sm != nil {
+			strategyText = sm[1]
+		}
+	}
+	explicitStrategy := ""
+	if strategyText != "" {
+		key, ok := NormalizeStrategy(strategyText)
+		if !ok {
+			return false, "不认识的策略「" + strategyText + "」。可选：" + StrategyChoices()
+		}
+		explicitStrategy = key
 	}
 	if !ValidBuyQty(w.Symbol, qty) {
 		lot := LotSize(w.Symbol)
@@ -204,18 +206,19 @@ func recordBuy(store *Store, s Settings, watchlist []Watch, m []string, today st
 	}
 
 	account := store.Account(s.Capital)
-	plan, hasPlan := planPayload(store, today)
+	plan, planned, hasPlan := FindPlannedBuy(store, w.Symbol, today, price, stop, s, false)
 	strategy := "manual"
 	target := round2(price + (price-stop)*2)
 	if hasPlan {
-		if planned, ok := plannedOrder(plan, "BUY", w.Symbol); ok {
-			if planned.Strategy != "" {
-				strategy = planned.Strategy
-			}
-			if planned.Target > 0 {
-				target = planned.Target
-			}
+		if planned.Strategy != "" {
+			strategy = planned.Strategy
 		}
+		if planned.Target > 0 {
+			target = planned.Target
+		}
+	}
+	if explicitStrategy != "" {
+		strategy = explicitStrategy
 	}
 	if !force {
 		if ok, reason := validatePlannedBuy(w, qty, price, stop, plan, s); !ok {

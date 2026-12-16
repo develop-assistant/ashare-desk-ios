@@ -153,6 +153,23 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func relinkAttribution() {
+        guard let bridge else { return }
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.relinkAttribution()
+            DispatchQueue.main.async {
+                self.busy = false
+                do {
+                    self.toast(try Bridge.message(raw))
+                    self.reload(showProgress: false)
+                } catch {
+                    self.present(error)
+                }
+            }
+        }
+    }
+
     func undoLast() {
         guard let bridge else { return }
         busy = true

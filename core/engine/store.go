@@ -709,6 +709,36 @@ func (s *Store) LatestPlan() (StoredPlan, bool) {
 	return s.state.Plans[len(s.state.Plans)-1], true
 }
 
+// AllPlans 返回按保存顺序排列的历史计划副本。
+func (s *Store) AllPlans() []StoredPlan {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]StoredPlan(nil), s.state.Plans...)
+}
+
+// ApplyStrategyAttribution 只改成交和持仓的 Strategy 字段，不动价格、股数、费用和盈亏。
+func (s *Store) ApplyStrategyAttribution(tradeUpdates map[int]string, posUpdates map[string]string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	for i := range s.state.Trades {
+		if v, ok := tradeUpdates[s.state.Trades[i].ID]; ok {
+			s.state.Trades[i].Strategy = v
+			changed = true
+		}
+	}
+	for i := range s.state.Positions {
+		if v, ok := posUpdates[s.state.Positions[i].Symbol]; ok {
+			s.state.Positions[i].Strategy = v
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return s.saveLocked()
+}
+
 // LatestPlanData 返回最新计划的 JSON 结构，供卡片和状态使用。
 func (s *Store) LatestPlanData() map[string]any {
 	item, ok := s.LatestPlan()

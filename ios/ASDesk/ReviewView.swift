@@ -41,6 +41,14 @@ struct ReviewView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                model.relinkAttribution()
+            } label: {
+                Label("按历史计划重新归因手工单", systemImage: "link")
+                    .font(.caption)
+            }
+            .buttonStyle(.bordered)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

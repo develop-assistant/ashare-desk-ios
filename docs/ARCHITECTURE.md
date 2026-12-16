@@ -58,6 +58,7 @@
 | `contextrisk.go` | 外盘风险降档 |
 | `store.go` | JSON 账本、原子写、自选/持仓/成交/权益/计划/挂单/公司行为/KV |
 | `journal.go` | 自然语言成交解析与计划一致性校验 |
+| `attribution.go` | 手工成交按历史计划重新归因到原策略 |
 | `stops.go` | ATR/支撑位止损建议、只允许上移 |
 | `pending.go` | 待成交挂单文本与撤销 |
 | `watchlist.go` | 自选池增删改、名称/板块手工维护 |

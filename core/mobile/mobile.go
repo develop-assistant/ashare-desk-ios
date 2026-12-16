@@ -16,7 +16,7 @@ import (
 )
 
 // Version 与 iOS 关于页一致。
-const Version = "1.1.4"
+const Version = "1.1.5"
 
 // Mobile App 的 Go 门面。一个 App 实例只创建一个。
 type Mobile struct {
@@ -153,6 +153,17 @@ func (m *Mobile) RecordText(text string, force bool) string {
 		return errJSON(err)
 	}
 	return messageJSON(message, nil)
+}
+
+// RelinkAttribution 按历史计划把手工记账的成交重新归因到原策略。
+func (m *Mobile) RelinkAttribution() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	result, err := m.desk.RelinkManualTrades()
+	if err != nil {
+		return errJSON(err)
+	}
+	return messageJSON(engine.FormatAttributionResult(result), result)
 }
 
 // ApplyCorporateAction 录入现金分红、送股/转增或配股。只改本地账本。
