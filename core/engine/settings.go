@@ -65,6 +65,7 @@ type Settings struct {
 	StrategyPriorWinRate  float64 `json:"strategy_prior_win_rate"`
 	StrategyCooloffLosses int     `json:"strategy_cooloff_losses"`
 	StrategyDisableLosses int     `json:"strategy_disable_losses"`
+	StrategyDisableDays   int     `json:"strategy_disable_days"`
 	StrategyCooloffScale  float64 `json:"strategy_cooloff_scale"`
 
 	PortfolioBetaBars    int     `json:"portfolio_beta_bars"`
@@ -154,6 +155,7 @@ func DefaultSettings() Settings {
 		StrategyPriorWinRate:  0.45,
 		StrategyCooloffLosses: 3,
 		StrategyDisableLosses: 4,
+		StrategyDisableDays:   10,
 		StrategyCooloffScale:  0.5,
 
 		PortfolioBetaBars:    60,
@@ -342,6 +344,9 @@ func (s *Settings) normalize() {
 	}
 	if s.LossStreakHaltDays <= 0 || s.LossStreakHaltDays > 60 {
 		s.LossStreakHaltDays = d.LossStreakHaltDays
+	}
+	if s.StrategyDisableDays <= 0 || s.StrategyDisableDays > 120 {
+		s.StrategyDisableDays = d.StrategyDisableDays
 	}
 	if s.LossStreakResumeScale <= 0 || s.LossStreakResumeScale > 1 {
 		s.LossStreakResumeScale = d.LossStreakResumeScale

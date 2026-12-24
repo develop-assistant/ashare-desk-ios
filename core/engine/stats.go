@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"math"
 	"sort"
 )
@@ -27,7 +28,8 @@ func orderedTrades(trades []Trade) []Trade {
 	return out
 }
 
-func summarizeStrategy(strategy string, group []Trade, streak int, s Settings) StrategyStats {
+func summarizeStrategy(strategy string, group []Trade, info strategyStreakInfo, s Settings, asof string) StrategyStats {
+	streak := info.streak
 	count := len(group)
 	wins := []float64{}
 	losses := []float64{}
@@ -98,9 +100,30 @@ func summarizeStrategy(strategy string, group []Trade, streak int, s Settings) S
 	scale := 1.0
 	reason := ""
 	if streak >= maxInt(s.StrategyDisableLosses, 1) {
-		status = "disabled"
-		scale = 0
-		reason = "连续 " + itoa(streak) + " 个平仓回合亏损，自动停用新开仓"
+		disableDays := s.StrategyDisableDays
+		if disableDays > 0 && info.lastLossDate != "" && asof != "" {
+			if from, ok1 := ParseDate(info.lastLossDate); ok1 {
+				if cur, ok2 := ParseDate(asof); ok2 {
+					elapsed := TradingDaysAfter(s, dateOnly(from), dateOnly(cur))
+					if elapsed >= disableDays {
+						status = "cooloff"
+						scale = math.Min(math.Max(s.StrategyCooloffScale, 0), 1)
+						reason = fmt.Sprintf("连续 %d 个平仓回合亏损，停用满 %d 个交易日后转为 %s 观察仓位，直到出现一笔不亏损平仓",
+							streak, disableDays, percent0(scale))
+					} else {
+						rem := disableDays - elapsed
+						status = "disabled"
+						scale = 0
+						reason = fmt.Sprintf("连续 %d 个平仓回合亏损，停用新开仓（还剩 %d 个交易日后转半仓观察）", streak, rem)
+					}
+				}
+			}
+		}
+		if reason == "" {
+			status = "disabled"
+			scale = 0
+			reason = "连续 " + itoa(streak) + " 个平仓回合亏损，自动停用新开仓"
+		}
 	} else if streak >= maxInt(s.StrategyCooloffLosses, 1) {
 		status = "cooloff"
 		scale = math.Min(math.Max(s.StrategyCooloffScale, 0), 1)
@@ -117,6 +140,11 @@ func summarizeStrategy(strategy string, group []Trade, streak int, s Settings) S
 
 // StrategyTable 按策略分组统计。
 func StrategyTable(trades []Trade, s Settings) []StrategyStats {
+	return StrategyTableAsOf(trades, s, DateText(Now()))
+}
+
+// StrategyTableAsOf 按指定观察日评估策略统计与停用恢复状态。
+func StrategyTableAsOf(trades []Trade, s Settings, asof string) []StrategyStats {
 	groups := map[string][]Trade{}
 	for _, t := range ClosedSells(trades) {
 		key := t.Strategy
@@ -125,10 +153,10 @@ func StrategyTable(trades []Trade, s Settings) []StrategyStats {
 		}
 		groups[key] = append(groups[key], t)
 	}
-	streaks := roundTripStreaks(RoundTripOutcomes(trades))
+	streaks := roundTripStrategyStreaks(RoundTripOutcomes(trades))
 	rows := []StrategyStats{}
 	for key, group := range groups {
-		rows = append(rows, summarizeStrategy(key, group, streaks[key], s))
+		rows = append(rows, summarizeStrategy(key, group, streaks[key], s, asof))
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if rows[i].Expectancy != rows[j].Expectancy {
@@ -141,8 +169,13 @@ func StrategyTable(trades []Trade, s Settings) []StrategyStats {
 
 // StrategyMap 按策略代码索引。
 func StrategyMap(trades []Trade, s Settings) map[string]StrategyStats {
+	return StrategyMapAsOf(trades, s, DateText(Now()))
+}
+
+// StrategyMapAsOf 按指定观察日索引策略统计。
+func StrategyMapAsOf(trades []Trade, s Settings, asof string) map[string]StrategyStats {
 	out := map[string]StrategyStats{}
-	for _, row := range StrategyTable(trades, s) {
+	for _, row := range StrategyTableAsOf(trades, s, asof) {
 		out[row.Strategy] = row
 	}
 	return out

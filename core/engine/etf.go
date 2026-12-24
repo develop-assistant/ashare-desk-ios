@@ -45,7 +45,7 @@ func ETFTrendSignal(f *Frame, symbol, name, sector string, s Settings) *Signal {
 	closePrice := row["close"]
 	ma20, ma60, ma120 := row["MA20"], row["MA60"], row["MA120"]
 	trend := closePrice > ma60 && ma20 > ma60 && ma60 >= ma120*0.995
-	momentum := row["PCT20"] > 0.01
+	momentum := row["PCT20"] > 1.0
 	notExtended := closePrice < ma20*1.08
 	rsiOK := row["RSI14"] < 78
 	if !(trend && momentum && notExtended && rsiOK) {
@@ -62,7 +62,7 @@ func ETFTrendSignal(f *Frame, symbol, name, sector string, s Settings) *Signal {
 	if closePrice >= ma20 {
 		score += 3
 	}
-	if row["PCT20"] > 0.04 {
+	if row["PCT20"] > 4.0 {
 		score += 3
 	}
 	return &Signal{

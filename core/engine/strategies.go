@@ -312,7 +312,7 @@ func RangeSignal(f *Frame, symbol, name, sector string) *Signal {
 	}
 	i := data.Len() - 1
 	last := data.Row(i)
-	for _, col := range []string{"RSI14", "PCT20", "ATR14"} {
+	for _, col := range []string{"MA20", "MA60", "RSI14", "PCT20", "ATR14"} {
 		if !Valid(last[col]) {
 			return nil
 		}
@@ -326,6 +326,10 @@ func RangeSignal(f *Frame, symbol, name, sector string) *Signal {
 		low60 = math.Min(low60, data.Low[j])
 	}
 	closePrice := last["close"]
+	// 禁止在个股阴跌趋势中接“箱体下沿”飞刀：价格需守住 MA60 附近且未大幅偏离 MA20。
+	if closePrice < last["MA60"]*0.98 || closePrice < last["MA20"]*0.94 {
+		return nil
+	}
 	span := high20 - low20
 	if span <= 0 || closePrice <= 0 {
 		return nil
@@ -384,7 +388,7 @@ func BestSignal(f *Frame, symbol, name, sector string, market MarketState) *Sign
 		if s := WashSignal(data, symbol, name, sector); s != nil {
 			candidates = append(candidates, s)
 		}
-		if market.Trend != "downtrend" {
+		if market.Trend != "downtrend" && stock.Trend != "downtrend" {
 			if s := RangeSignal(data, symbol, name, sector); s != nil {
 				candidates = append(candidates, s)
 			}

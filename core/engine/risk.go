@@ -207,7 +207,14 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 			clusterValue[id] += price * float64(p.Qty)
 		}
 	}
-	stats := StrategyMap(trades, s)
+	asof := ""
+	if len(frames) > 0 {
+		asof = AsOfDate(frames, nil)
+	}
+	if asof == "" {
+		asof = DateText(Now())
+	}
+	stats := StrategyMapAsOf(trades, s, asof)
 	type rankedItem struct {
 		ev  float64
 		sig Signal

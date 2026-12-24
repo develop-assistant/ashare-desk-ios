@@ -380,12 +380,17 @@ func fillOpen(day time.Time, frames map[string]*Frame, cash float64, positions [
 
 // Simulate 回测：信号用当天收盘，成交在下一交易日开盘，先卖后买。
 func Simulate(frames map[string]*Frame, index *Frame, s Settings, start, end string) BacktestResult {
-	return simulate(frames, index, s, start, end, true)
+	return simulate(frames, index, nil, s, start, end, true)
+}
+
+// SimulateWithWatchlist 使用指定自选池的真实板块与名称进行回测，避免全标的挤入同一默认板块。
+func SimulateWithWatchlist(frames map[string]*Frame, index *Frame, watchlist []Watch, s Settings, start, end string) BacktestResult {
+	return simulate(frames, index, watchlist, s, start, end, true)
 }
 
 // simulate 是回测内核。skipWarmup=false 时保留完整历史指标，只从 start 之后
 // 开始评估，用于样本外区间验证。
-func simulate(frames map[string]*Frame, index *Frame, s Settings, start, end string, skipWarmup bool) BacktestResult {
+func simulate(frames map[string]*Frame, index *Frame, watchlist []Watch, s Settings, start, end string, skipWarmup bool) BacktestResult {
 	prepared := map[string]*Frame{}
 	dateSet := map[string]time.Time{}
 	for symbol, frame := range frames {
@@ -447,6 +452,7 @@ func simulate(frames map[string]*Frame, index *Frame, s Settings, start, end str
 	account := Account{Cash: cash, PeakEquity: cash, LastEquity: cash}
 	maxDD := 0.0
 
+	backtestWatchlist := watchlistFromFrames(prepared, watchlist)
 	for i, ts := range dates {
 		if i >= 1 && (len(pendingExits) > 0 || len(pendingEntries) > 0) {
 			cash, positions, trades, pendingExits, pendingEntries = fillOpen(ts, prepared, cash, positions, trades, pendingExits, pendingEntries, s)
@@ -499,7 +505,7 @@ func simulate(frames map[string]*Frame, index *Frame, s Settings, start, end str
 		indexView := sliceFrame(indexReady, ts)
 		result := Decide(DecideArgs{
 			Frames: view, Index: indexView, Positions: positions, Account: account,
-			Settings: s, Watchlist: watchlistFromFrames(prepared), Trades: trades,
+			Settings: s, Watchlist: backtestWatchlist, Trades: trades,
 			PendingBuy: symbolSetFromOrders(pendingEntries), External: NoExternal(),
 		})
 		positions = result.Positions
@@ -615,6 +621,11 @@ type OOSReport struct {
 // 策略参数没有拟合，所以这里的“样本外”主要验证规则在不同行情阶段的稳定性，
 // 不是机器学习意义上的训练/测试。OOS 区间保留指标历史，只从切分日之后评估。
 func SimulateOOS(frames map[string]*Frame, index *Frame, s Settings, start, end string, ratio float64) *OOSReport {
+	return SimulateOOSWithWatchlist(frames, index, nil, s, start, end, ratio)
+}
+
+// SimulateOOSWithWatchlist 使用指定自选池的真实板块与名称做样本外验证。
+func SimulateOOSWithWatchlist(frames map[string]*Frame, index *Frame, watchlist []Watch, s Settings, start, end string, ratio float64) *OOSReport {
 	if ratio <= 0.1 || ratio >= 0.9 {
 		ratio = 0.7
 	}
@@ -643,8 +654,8 @@ func SimulateOOS(frames map[string]*Frame, index *Frame, s Settings, start, end 
 	splitDate := DateText(dates[split])
 	isEnd := DateText(dates[split-1])
 
-	is := simulate(frames, index, s, isStart, isEnd, true)
-	oos := simulate(frames, index, s, splitDate, oosEnd, false)
+	is := simulate(frames, index, watchlist, s, isStart, isEnd, true)
+	oos := simulate(frames, index, watchlist, s, splitDate, oosEnd, false)
 	report := &OOSReport{
 		SplitDate:   splitDate,
 		InSample:    windowFromResult("样本内", isStart, isEnd, is),
@@ -745,10 +756,36 @@ func backtestDates(frames map[string]*Frame, index *Frame, start, end string) []
 	return dates
 }
 
-func watchlistFromFrames(frames map[string]*Frame) []Watch {
+func watchlistFromFrames(frames map[string]*Frame, watchlist []Watch) []Watch {
+	meta := map[string]Watch{}
+	for _, w := range DefaultScreenUniverse {
+		meta[w.Symbol] = w
+	}
+	for _, w := range DefaultWatchlist {
+		meta[w.Symbol] = w
+	}
+	for _, w := range watchlist {
+		if w.Symbol != "" {
+			meta[w.Symbol] = w
+		}
+	}
 	out := []Watch{}
 	for symbol := range frames {
-		out = append(out, Watch{Symbol: symbol, Name: symbol, Exchange: InferExchange(symbol), Sector: "其他"})
+		w, ok := meta[symbol]
+		if !ok {
+			w = Watch{Symbol: symbol, Name: symbol, Exchange: InferExchange(symbol), Sector: "未分类-" + symbol}
+		} else {
+			if w.Name == "" {
+				w.Name = symbol
+			}
+			if w.Exchange == "" {
+				w.Exchange = InferExchange(symbol)
+			}
+			if w.Sector == "" {
+				w.Sector = "未分类-" + symbol
+			}
+		}
+		out = append(out, w)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Symbol < out[j].Symbol })
 	return out

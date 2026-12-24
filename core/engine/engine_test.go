@@ -308,3 +308,87 @@ func TestBacktestDeterministic(t *testing.T) {
 		t.Fatal("权益曲线为空")
 	}
 }
+
+func TestCalendar2027Holidays(t *testing.T) {
+	s := DefaultSettings()
+	s.DataDir = t.TempDir()
+	holidays := []time.Time{
+		time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 2, 5, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 2, 12, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 4, 5, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 5, 3, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 6, 9, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 9, 15, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 10, 1, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 10, 7, 0, 0, 0, 0, time.Local),
+	}
+	for _, day := range holidays {
+		if IsTradingDay(s, day) {
+			t.Errorf("%s 应为休市日", DateText(day))
+		}
+	}
+	if !IsTradingDay(s, time.Date(2027, 2, 15, 0, 0, 0, 0, time.Local)) {
+		t.Fatal("2027-02-15 春节后首个工作日应开市")
+	}
+}
+
+func TestRangeSignalBlocksDowntrendBelowMA60(t *testing.T) {
+	f := NewFrame("002236")
+	start := time.Date(2025, 1, 2, 0, 0, 0, 0, time.Local)
+	// 先涨后阴跌，跌破 MA60 之后在 20 日区间下沿收小阳线。
+	for i := 0; i < 90; i++ {
+		close := 20.0
+		if i < 40 {
+			close = 18.0 + 0.1*float64(i)
+		} else {
+			close = 22.0 - 0.12*float64(i-40)
+		}
+		open := close + 0.05
+		if i == 89 {
+			open = close - 0.1
+		}
+		f.Dates = append(f.Dates, start.AddDate(0, 0, i))
+		f.Open = append(f.Open, open)
+		f.High = append(f.High, close+0.2)
+		f.Low = append(f.Low, close-0.2)
+		f.Close = append(f.Close, close)
+		f.Volume = append(f.Volume, 1_000_000)
+		f.Amount = append(f.Amount, close*1_000_000)
+	}
+	data := addIndicators(f)
+	if sig := RangeSignal(data, "002236", "大华股份", "AI视觉"); sig != nil {
+		t.Fatalf("跌破 MA60 的阴跌股不应触发区间低吸: %+v", sig)
+	}
+	market := MarketState{Trend: "sideways", Scale: 0.8, AllowNew: true}
+	if sig := BestSignal(data, "002236", "大华股份", "AI视觉", market); sig != nil && sig.Strategy == "range" {
+		t.Fatalf("个股空头趋势不应触发 range 信号: %+v", sig)
+	}
+}
+
+func TestSimulateWithWatchlistPreservesSectors(t *testing.T) {
+	frames := map[string]*Frame{
+		"111111": syntheticFrame("111111", 100),
+		"222222": syntheticFrame("222222", 100),
+	}
+	wl := []Watch{
+		{Symbol: "111111", Name: "甲科技", Sector: "科技"},
+		{Symbol: "222222", Name: "乙医药", Sector: "医药"},
+	}
+	resolved := watchlistFromFrames(frames, wl)
+	sectors := map[string]string{}
+	for _, w := range resolved {
+		sectors[w.Symbol] = w.Sector
+	}
+	if sectors["111111"] != "科技" || sectors["222222"] != "医药" {
+		t.Fatalf("回测自选池未保留真实板块: %+v", resolved)
+	}
+	// 未知代码不应全部挤进同一个默认板块。
+	unknownResolved := watchlistFromFrames(map[string]*Frame{
+		"999991": syntheticFrame("999991", 100),
+		"999992": syntheticFrame("999992", 100),
+	}, nil)
+	if unknownResolved[0].Sector == unknownResolved[1].Sector {
+		t.Fatalf("未知代码不应被合并到同一板块: %+v", unknownResolved)
+	}
+}

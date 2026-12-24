@@ -83,3 +83,31 @@ func TestETFTrendSignalHasSleeve(t *testing.T) {
 		t.Fatalf("止损/目标无效: %+v", sig)
 	}
 }
+
+func TestETFTrendSignalRequiresOnePercentMomentum(t *testing.T) {
+	s := DefaultSettings()
+	s.DataDir = t.TempDir()
+	f := NewFrame("510300")
+	start := syntheticFrame("x", 2).Dates[0]
+	for i := 0; i < 220; i++ {
+		// 先缓涨后横盘微涨：最近 20 日涨幅仅约 0.4% (< 1.0%)，不应把 0.01 当成 1%。
+		close := 10.0 + 0.03*float64(minInt(i, 195))
+		if i > 195 {
+			close += 0.003 * float64(i-195)
+		}
+		f.Dates = append(f.Dates, start.AddDate(0, 0, i))
+		f.Open = append(f.Open, close-0.01)
+		f.High = append(f.High, close+0.05)
+		f.Low = append(f.Low, close-0.05)
+		f.Close = append(f.Close, close)
+		f.Volume = append(f.Volume, 1_000_000)
+		f.Amount = append(f.Amount, close*1_000_000)
+	}
+	data := addIndicators(f)
+	if pct20 := data.Last("PCT20"); pct20 <= 0.01 || pct20 >= 1.0 {
+		t.Fatalf("测试数据构造不符合预期 PCT20=%.3f", pct20)
+	}
+	if sig := ETFTrendSignal(data, "510300", "沪深300ETF", "宽基", s); sig != nil {
+		t.Fatalf("20日涨幅不足 1%% 不应触发 ETF 趋势信号: PCT20=%.3f sig=%+v", data.Last("PCT20"), sig)
+	}
+}

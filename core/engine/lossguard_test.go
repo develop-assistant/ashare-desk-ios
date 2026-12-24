@@ -231,6 +231,40 @@ func TestStrategyStreakUsesRoundTrips(t *testing.T) {
 	}
 }
 
+// 策略连续 4 个平仓回合亏损后停用 StrategyDisableDays 个交易日，到期自动转为半仓观察，避免永久锁死。
+func TestStrategyDisableRecoversAfterCooldown(t *testing.T) {
+	s := DefaultSettings()
+	s.DataDir = t.TempDir()
+	s.StrategyDisableDays = 5
+	trades := []Trade{}
+	id := 1
+	pairs := [][2]string{
+		{"2026-11-16", "2026-11-17"},
+		{"2026-11-18", "2026-11-19"},
+		{"2026-11-23", "2026-11-24"},
+		{"2026-11-25", "2026-11-26"},
+	}
+	for _, p := range pairs {
+		trades = append(trades,
+			Trade{ID: id, TS: p[0], Symbol: "002236", Name: "大华股份", Side: "BUY", Qty: 100, Strategy: "range"},
+			Trade{ID: id + 1, TS: p[1], Symbol: "002236", Name: "大华股份", Side: "SELL", Qty: 100, Pnl: pnlPtr(-50), Strategy: "range"},
+		)
+		id += 2
+	}
+
+	// 刚满 2 个交易日（11-27, 11-30），仍在停用期。
+	during := StrategyMapAsOf(trades, s, "2026-11-30")["range"]
+	if !during.Disabled() || during.Scale != 0 {
+		t.Fatalf("停用期内应禁止开仓: %+v", during)
+	}
+
+	// 11-26 之后第 5 个交易日（12-03），应自动转为 cooloff 半仓观察。
+	after := StrategyMapAsOf(trades, s, "2026-12-03")["range"]
+	if after.Disabled() || !after.Cooled() || after.Scale != s.StrategyCooloffScale {
+		t.Fatalf("停用期满后应恢复为半仓观察: %+v", after)
+	}
+}
+
 func twoDigit(n int) string {
 	if n < 10 {
 		return "0" + itoa(n)

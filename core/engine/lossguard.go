@@ -87,18 +87,26 @@ func RoundTripOutcomes(trades []Trade) []RoundTrip {
 	return outcomes
 }
 
-// roundTripStreaks 每个策略按平仓回合计算的当前连续亏损数。
-func roundTripStreaks(outcomes []RoundTrip) map[string]int {
-	streaks := map[string]int{}
+type strategyStreakInfo struct {
+	streak       int
+	lastLossDate string
+}
+
+// roundTripStrategyStreaks 每个策略按平仓回合计算的当前连续亏损数与最近一次亏损平仓日。
+func roundTripStrategyStreaks(outcomes []RoundTrip) map[string]strategyStreakInfo {
+	streaks := map[string]strategyStreakInfo{}
 	for _, rt := range outcomes {
 		key := rt.Strategy
 		if key == "" {
 			key = "manual"
 		}
 		if rt.Pnl < 0 {
-			streaks[key]++
+			info := streaks[key]
+			info.streak++
+			info.lastLossDate = rt.EndDate
+			streaks[key] = info
 		} else {
-			streaks[key] = 0
+			streaks[key] = strategyStreakInfo{}
 		}
 	}
 	return streaks
@@ -136,8 +144,8 @@ func EvaluateLossHalt(trades []Trade, s Settings, asof string) LossHaltState {
 	for i := len(outcomes) - 1; i >= 0; i-- {
 		if outcomes[i].Pnl < 0 {
 			lastEnd = outcomes[i].EndDate
+			break
 		}
-		break
 	}
 	if lastEnd != "" {
 		if d, ok := ParseDate(lastEnd); ok {
