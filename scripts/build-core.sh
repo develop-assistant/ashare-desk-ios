@@ -4,6 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/core"
+bash "$ROOT/scripts/check-version.sh"
 
 UNFORMATTED="$(gofmt -l .)"
 if [[ -n "$UNFORMATTED" ]]; then

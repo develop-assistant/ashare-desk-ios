@@ -5,15 +5,20 @@
 # 环境变量：
 #   BUNDLE_ID                 默认 com.example.asharedesk，免费签名前请改成全局唯一值
 #   CONFIGURATION             默认 Release
-#   MARKETING_VERSION         默认 1.0
-#   CURRENT_PROJECT_VERSION   默认 1
+#   MARKETING_VERSION         默认读取根目录 VERSION；不允许与 VERSION 不一致
+#   CURRENT_PROJECT_VERSION   默认 1（构建号）
 #   ASDESK_SKIP_GO=1          跳过重新生成 Go XCFramework（要求已经存在）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUNDLE_ID="${BUNDLE_ID:-com.example.asharedesk}"
 CONFIGURATION="${CONFIGURATION:-Release}"
-MARKETING_VERSION="${MARKETING_VERSION:-1.0}"
+VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
+if [[ -n "${MARKETING_VERSION:-}" && "${MARKETING_VERSION}" != "$VERSION" ]]; then
+  echo "MARKETING_VERSION=${MARKETING_VERSION} 与根目录 VERSION=${VERSION} 不一致" >&2
+  exit 1
+fi
+MARKETING_VERSION="$VERSION"
 CURRENT_PROJECT_VERSION="${CURRENT_PROJECT_VERSION:-1}"
 
 DERIVED="$ROOT/build/ios-unsigned"
@@ -90,6 +95,13 @@ if [[ "$(/usr/libexec/PlistBuddy -c 'Print :UIFileSharingEnabled' "$PLIST")" != 
   echo "Info.plist 注入 UIFileSharingEnabled 失败" >&2
   exit 1
 fi
+
+PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
+if [[ "$PLIST_VERSION" != "$MARKETING_VERSION" ]]; then
+  echo "Info.plist 版本 ${PLIST_VERSION} 与 VERSION=${MARKETING_VERSION} 不一致" >&2
+  exit 1
+fi
+echo "Info.plist 版本校验通过：${PLIST_VERSION}"
 
 echo "==> 打包未签名 IPA"
 bash "$ROOT/scripts/package-unsigned-ipa.sh" "$APP" "$OUT"
