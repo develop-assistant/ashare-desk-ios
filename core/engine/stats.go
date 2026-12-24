@@ -28,7 +28,14 @@ func orderedTrades(trades []Trade) []Trade {
 	return out
 }
 
-func summarizeStrategy(strategy string, group []Trade, info strategyStreakInfo, s Settings, asof string) StrategyStats {
+func marketAsOf(s Settings) string {
+	if cal := LoadTradingCalendar(s); cal.Last != "" {
+		return cal.Last
+	}
+	return DateText(Now())
+}
+
+func summarizeStrategy(strategy string, group []Trade, info strategyStreakInfo, s Settings, asof string, cal TradingCalendar) StrategyStats {
 	streak := info.streak
 	count := len(group)
 	wins := []float64{}
@@ -104,7 +111,7 @@ func summarizeStrategy(strategy string, group []Trade, info strategyStreakInfo, 
 		if disableDays > 0 && info.lastLossDate != "" && asof != "" {
 			if from, ok1 := ParseDate(info.lastLossDate); ok1 {
 				if cur, ok2 := ParseDate(asof); ok2 {
-					elapsed := TradingDaysAfter(s, dateOnly(from), dateOnly(cur))
+					elapsed := tradingDaysAfterWithCalendar(cal, dateOnly(from), dateOnly(cur))
 					if elapsed >= disableDays {
 						status = "cooloff"
 						scale = math.Min(math.Max(s.StrategyCooloffScale, 0), 1)
@@ -138,9 +145,10 @@ func summarizeStrategy(strategy string, group []Trade, info strategyStreakInfo, 
 	}
 }
 
-// StrategyTable 按策略分组统计。
+// StrategyTable 按策略分组统计。观察日默认为本地行情缓存的最新交易日，
+// 没有缓存时才退回今天，避免复盘页按系统时间提前推进策略冷却。
 func StrategyTable(trades []Trade, s Settings) []StrategyStats {
-	return StrategyTableAsOf(trades, s, DateText(Now()))
+	return StrategyTableAsOf(trades, s, marketAsOf(s))
 }
 
 // StrategyTableAsOf 按指定观察日评估策略统计与停用恢复状态。
@@ -154,9 +162,17 @@ func StrategyTableAsOf(trades []Trade, s Settings, asof string) []StrategyStats 
 		groups[key] = append(groups[key], t)
 	}
 	streaks := roundTripStrategyStreaks(RoundTripOutcomes(trades))
+	disableAt := maxInt(s.StrategyDisableLosses, 1)
+	cal := TradingCalendar{}
+	for _, info := range streaks {
+		if info.streak >= disableAt && info.lastLossDate != "" {
+			cal = LoadTradingCalendar(s)
+			break
+		}
+	}
 	rows := []StrategyStats{}
 	for key, group := range groups {
-		rows = append(rows, summarizeStrategy(key, group, streaks[key], s, asof))
+		rows = append(rows, summarizeStrategy(key, group, streaks[key], s, asof, cal))
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if rows[i].Expectancy != rows[j].Expectancy {
@@ -169,7 +185,7 @@ func StrategyTableAsOf(trades []Trade, s Settings, asof string) []StrategyStats 
 
 // StrategyMap 按策略代码索引。
 func StrategyMap(trades []Trade, s Settings) map[string]StrategyStats {
-	return StrategyMapAsOf(trades, s, DateText(Now()))
+	return StrategyMapAsOf(trades, s, marketAsOf(s))
 }
 
 // StrategyMapAsOf 按指定观察日索引策略统计。

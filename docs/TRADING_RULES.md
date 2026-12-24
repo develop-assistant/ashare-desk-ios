@@ -157,7 +157,7 @@ A 股按北京时间（UTC+8）运行。iOS 上的 Go 运行时会把 `time.Loca
 - `PCT20 > -10%`，RSI14 ≤ 48；
 - 收盘 ≥ 20 日最低 × 1.003；
 - 当天收阳或带长下影；
-- 最低价不低于 60 日最低 × 0.99；
+- 最低价不低于此前 60 个交易日最低 × 0.99；
 - 到箱体 72% 位置的盈亏比 ≥ 1.8。
 
 - 止损：`min(20日最低, 当天最低) × 0.99`
@@ -180,7 +180,7 @@ A 股按北京时间（UTC+8）运行。iOS 上的 Go 运行时会把 `time.Loca
 
 `SleeveOf` 把代码识别为 `stock` 或 `etf`。场内基金不使用上面的个股策略，而是：
 
-- `etf_trend`：收盘在 60 日线上方、20 日线在 60 日线上方、20 日动量为正、未明显偏离均线；
+- `etf_trend`：收盘在 60 日线上方、20 日线在 60 日线上方、20 日涨幅 `PCT20 > 1%`、未明显偏离均线；`PCT20 > 4%` 时加 3 分；
 - `etf_rebalance`：长期趋势未破，短期从 60 日高点回撤 5%–18%，RSI 回到低位并出现止跌阳线；
 - 大盘下跌时不生成 `etf_trend`；只允许情绪单时只保留 `etf_rebalance`；
 - 止损距离按 ATR 计算，并夹在 `min_stop_pct` / `max_stop_pct` 内；
@@ -616,7 +616,7 @@ weight        = count / (count + priorTrades)
 
 | 连续亏损回合 | 状态 | 影响 |
 | --- | --- | --- |
-| `≥ 4` 笔 | `disabled` | 暂停该策略新开仓 `strategy_disable_days`（默认 10）个交易日；到期后自动转为 `cooloff` 半仓观察，直到出现一笔不亏损平仓 |
+| ≥ 4 笔 | `disabled` | 暂停该策略新开仓 `strategy_disable_days`（默认 10）个交易日；到期后自动转为 `cooloff` 半仓观察，直到出现一笔不亏损平仓 |
 | ≥ 3 笔 | `cooloff` | 该策略风险预算 × 0.5 |
 | 其他 | `normal` | 正常 |
 
@@ -703,6 +703,17 @@ weight        = count / (count + priorTrades)
 | `time_stop_days` | 12 | 时间止损天数 |
 | `panic_hold_days` | 5 | 情绪单最长持有天数 |
 | `time_stop_min_profit` | 0.015 | 时间止损要求的浮盈 |
+
+### 策略统计与冷却
+
+| 参数 | 默认 | 含义 |
+| --- | --- | --- |
+| `strategy_prior_trades` | 20 | 胜率向先验收缩的先验权重 |
+| `strategy_prior_win_rate` | 0.45 | 胜率先验 |
+| `strategy_cooloff_losses` | 3 | 策略连续亏损回合达到该值后进入降仓观察 |
+| `strategy_disable_losses` | 4 | 策略连续亏损回合达到该值后暂停新开仓 |
+| `strategy_disable_days` | 10 | 策略停用满多少个交易日后转为观察仓位 |
+| `strategy_cooloff_scale` | 0.5 | 策略观察期风险预算系数 |
 
 ### 组合与筛选
 

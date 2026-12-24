@@ -45,7 +45,7 @@ func TestSelectEntriesETFSleeveCap(t *testing.T) {
 	}
 	account := Account{Cash: 100000, LastEquity: 100000}
 	market := MarketState{Trend: "uptrend", Scale: 1, AllowNew: true}
-	entries, blocked := SelectEntries(signals, frames, nil, account, market, s, nil, nil, nil)
+	entries, blocked := SelectEntries(signals, frames, nil, account, market, s, nil, nil, nil, "")
 	if len(entries) != 1 {
 		t.Fatalf("ETF 袖套上限应只放行 1 笔，实际 %d: %+v；blocked=%v", len(entries), entries, blocked)
 	}
@@ -109,5 +109,33 @@ func TestETFTrendSignalRequiresOnePercentMomentum(t *testing.T) {
 	}
 	if sig := ETFTrendSignal(data, "510300", "沪深300ETF", "宽基", s); sig != nil {
 		t.Fatalf("20日涨幅不足 1%% 不应触发 ETF 趋势信号: PCT20=%.3f sig=%+v", data.Last("PCT20"), sig)
+	}
+}
+
+func TestETFTrendSignalAcceptsMomentumAboveOnePercent(t *testing.T) {
+	s := DefaultSettings()
+	s.DataDir = t.TempDir()
+	f := NewFrame("510300")
+	start := syntheticFrame("x", 2).Dates[0]
+	for i := 0; i < 220; i++ {
+		close := 10.0 + 0.012*float64(i) + 0.15*math.Sin(float64(i)/2.5)
+		f.Dates = append(f.Dates, start.AddDate(0, 0, i))
+		f.Open = append(f.Open, close-0.01)
+		f.High = append(f.High, close+0.08)
+		f.Low = append(f.Low, close-0.08)
+		f.Close = append(f.Close, close)
+		f.Volume = append(f.Volume, 1_000_000)
+		f.Amount = append(f.Amount, close*1_000_000)
+	}
+	data := addIndicators(f)
+	if pct20 := data.Last("PCT20"); pct20 <= 1.0 || pct20 >= 4.0 {
+		t.Fatalf("测试数据构造不符合预期 PCT20=%.3f", pct20)
+	}
+	sig := ETFTrendSignal(data, "510300", "沪深300ETF", "宽基", s)
+	if sig == nil {
+		t.Fatalf("20日涨幅超过 1%% 且趋势向上时应触发 ETF 趋势信号: PCT20=%.3f", data.Last("PCT20"))
+	}
+	if sig.Strategy != "etf_trend" {
+		t.Fatalf("策略 = %q", sig.Strategy)
 	}
 }

@@ -342,11 +342,23 @@ func (s *Settings) normalize() {
 	if s.ETFRiskScale <= 0 || s.ETFRiskScale > 1 {
 		s.ETFRiskScale = d.ETFRiskScale
 	}
+	if s.LossStreakHalt <= 0 || s.LossStreakHalt > 20 {
+		s.LossStreakHalt = d.LossStreakHalt
+	}
 	if s.LossStreakHaltDays <= 0 || s.LossStreakHaltDays > 60 {
 		s.LossStreakHaltDays = d.LossStreakHaltDays
 	}
+	if s.StrategyCooloffLosses <= 0 || s.StrategyCooloffLosses > 20 {
+		s.StrategyCooloffLosses = d.StrategyCooloffLosses
+	}
+	if s.StrategyDisableLosses <= 0 || s.StrategyDisableLosses > 20 {
+		s.StrategyDisableLosses = d.StrategyDisableLosses
+	}
 	if s.StrategyDisableDays <= 0 || s.StrategyDisableDays > 120 {
 		s.StrategyDisableDays = d.StrategyDisableDays
+	}
+	if s.StrategyCooloffScale <= 0 || s.StrategyCooloffScale > 1 {
+		s.StrategyCooloffScale = d.StrategyCooloffScale
 	}
 	if s.LossStreakResumeScale <= 0 || s.LossStreakResumeScale > 1 {
 		s.LossStreakResumeScale = d.LossStreakResumeScale

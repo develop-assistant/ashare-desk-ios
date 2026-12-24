@@ -306,7 +306,7 @@ func AtRangeHigh(f *Frame) bool {
 
 // RangeSignal 区间低吸，只在箱体下沿买。
 func RangeSignal(f *Frame, symbol, name, sector string) *Signal {
-	data := readyFrame(f, 60)
+	data := readyFrame(f, 61)
 	if data == nil {
 		return nil
 	}
@@ -317,13 +317,13 @@ func RangeSignal(f *Frame, symbol, name, sector string) *Signal {
 			return nil
 		}
 	}
-	high20, low20, low60 := math.Inf(-1), math.Inf(1), math.Inf(1)
+	high20, low20, priorLow60 := math.Inf(-1), math.Inf(1), math.Inf(1)
 	for j := i - 19; j <= i; j++ {
 		high20 = math.Max(high20, data.High[j])
 		low20 = math.Min(low20, data.Low[j])
 	}
-	for j := i - 59; j <= i; j++ {
-		low60 = math.Min(low60, data.Low[j])
+	for j := i - 60; j <= i-1; j++ {
+		priorLow60 = math.Min(priorLow60, data.Low[j])
 	}
 	closePrice := last["close"]
 	// 禁止在个股阴跌趋势中接“箱体下沿”飞刀：价格需守住 MA60 附近且未大幅偏离 MA20。
@@ -346,7 +346,7 @@ func RangeSignal(f *Frame, symbol, name, sector string) *Signal {
 		return nil
 	}
 	bullish := closePrice >= last["open"] || lowerShadow(last["open"], last["high"], last["low"], last["close"])
-	if !bullish || last["low"] < low60*0.99 {
+	if !bullish || last["low"] < priorLow60*0.99 {
 		return nil
 	}
 	stop := math.Min(low20, last["low"]) * 0.99

@@ -315,12 +315,21 @@ func TestCalendar2027Holidays(t *testing.T) {
 	holidays := []time.Time{
 		time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local),
 		time.Date(2027, 2, 5, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 2, 8, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 2, 9, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 2, 10, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 2, 11, 0, 0, 0, 0, time.Local),
 		time.Date(2027, 2, 12, 0, 0, 0, 0, time.Local),
 		time.Date(2027, 4, 5, 0, 0, 0, 0, time.Local),
 		time.Date(2027, 5, 3, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 5, 4, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 5, 5, 0, 0, 0, 0, time.Local),
 		time.Date(2027, 6, 9, 0, 0, 0, 0, time.Local),
 		time.Date(2027, 9, 15, 0, 0, 0, 0, time.Local),
 		time.Date(2027, 10, 1, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 10, 4, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 10, 5, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 10, 6, 0, 0, 0, 0, time.Local),
 		time.Date(2027, 10, 7, 0, 0, 0, 0, time.Local),
 	}
 	for _, day := range holidays {
@@ -382,6 +391,21 @@ func TestSimulateWithWatchlistPreservesSectors(t *testing.T) {
 	}
 	if sectors["111111"] != "科技" || sectors["222222"] != "医药" {
 		t.Fatalf("回测自选池未保留真实板块: %+v", resolved)
+	}
+	// 传入项缺字段时不能覆盖已知默认名称和板块。
+	partial := watchlistFromFrames(map[string]*Frame{
+		"600036": syntheticFrame("600036", 100),
+		"002236": syntheticFrame("002236", 100),
+	}, []Watch{{Symbol: "600036"}, {Symbol: "002236", Sector: "自定义板块"}})
+	bySymbol := map[string]Watch{}
+	for _, w := range partial {
+		bySymbol[w.Symbol] = w
+	}
+	if bySymbol["600036"].Name != "招商银行" || bySymbol["600036"].Sector != "金融" {
+		t.Fatalf("空字段覆盖了默认元数据: %+v", bySymbol["600036"])
+	}
+	if bySymbol["002236"].Sector != "自定义板块" {
+		t.Fatalf("显式板块未生效: %+v", bySymbol["002236"])
 	}
 	// 未知代码不应全部挤进同一个默认板块。
 	unknownResolved := watchlistFromFrames(map[string]*Frame{

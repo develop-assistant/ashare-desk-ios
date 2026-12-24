@@ -70,7 +70,7 @@ func ETFTrendSignal(f *Frame, symbol, name, sector string, s Settings) *Signal {
 		Score: math.Min(score, 90), Price: roundPrice(closePrice),
 		Stop: roundPrice(stop), Target: roundPrice(target), Sector: sector,
 		Sleeve: SleeveETF,
-		Reason: "ETF 站上60日线且20日线在60日线上方，20日动量为正，未明显偏离均线",
+		Reason: "ETF 站上60日线且20日线在60日线上方，20日涨幅超过1%，未明显偏离均线",
 	}
 }
 

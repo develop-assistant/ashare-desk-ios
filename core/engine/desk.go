@@ -252,7 +252,7 @@ func Decide(args DecideArgs) DecideResult {
 	if allow {
 		var more []string
 		entries, more = SelectEntries(signals, args.Frames, positions, account, market, settings,
-			trades, fullExit, pendingBuy)
+			trades, fullExit, pendingBuy, asof)
 		blocked = append(blocked, more...)
 	}
 	if len(exits) == 0 && len(entries) == 0 {

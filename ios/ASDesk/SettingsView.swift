@@ -77,6 +77,20 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    numberRow("策略降仓连亏", text: $draft.strategyCooloffLosses, suffix: "回合")
+                    numberRow("策略停用连亏", text: $draft.strategyDisableLosses, suffix: "回合")
+                    numberRow("策略停用天数", text: $draft.strategyDisableDays, suffix: "交易日")
+                    numberRow("策略观察系数", text: $draft.strategyCooloffScale, suffix: "")
+                    numberRow("账户连亏停手", text: $draft.lossStreakHalt, suffix: "回合")
+                    numberRow("账户冷静期", text: $draft.lossStreakHaltDays, suffix: "交易日")
+                    numberRow("冷静复出系数", text: $draft.lossStreakResumeScale, suffix: "")
+                } header: {
+                    Text("策略冷却与连亏")
+                } footer: {
+                    Text("连续亏损按完整平仓回合计。策略连亏达到停用线后暂停新开仓，满停用交易日转为观察仓位；账户连亏达到停手线后暂停新开仓，冷静期结束按复出系数降仓，直到出现一笔不亏损平仓。卖出和止损不受影响。")
+                }
+
+                Section {
                     numberRow("佣金率（万分之）", text: $draft.commissionWan, suffix: "")
                     numberRow("最低佣金", text: $draft.minCommission, suffix: "元")
                 } header: {
@@ -261,6 +275,13 @@ struct SettingsView: View {
             "daily_loss_halt": draft.double(draft.dailyLossHaltPct, fallback: 2.5) / 100,
             "dd_half": draft.double(draft.ddHalfPct, fallback: 8) / 100,
             "dd_halt": draft.double(draft.ddHaltPct, fallback: 12) / 100,
+            "strategy_cooloff_losses": draft.int(draft.strategyCooloffLosses, fallback: 3),
+            "strategy_disable_losses": draft.int(draft.strategyDisableLosses, fallback: 4),
+            "strategy_disable_days": draft.int(draft.strategyDisableDays, fallback: 10),
+            "strategy_cooloff_scale": draft.double(draft.strategyCooloffScale, fallback: 0.5),
+            "loss_streak_halt": draft.int(draft.lossStreakHalt, fallback: 4),
+            "loss_streak_halt_days": draft.int(draft.lossStreakHaltDays, fallback: 3),
+            "loss_streak_resume_scale": draft.double(draft.lossStreakResumeScale, fallback: 0.5),
             "commission": draft.double(draft.commissionWan, fallback: 1) / 10000,
             "min_commission": draft.double(draft.minCommission, fallback: 1),
             "auto_paper": draft.autoPaper,
@@ -368,6 +389,13 @@ private struct SettingsDraft {
     var dailyLossHaltPct = "2.5"
     var ddHalfPct = "8"
     var ddHaltPct = "12"
+    var strategyCooloffLosses = "3"
+    var strategyDisableLosses = "4"
+    var strategyDisableDays = "10"
+    var strategyCooloffScale = "0.5"
+    var lossStreakHalt = "4"
+    var lossStreakHaltDays = "3"
+    var lossStreakResumeScale = "0.5"
     var commissionWan = "1"
     var minCommission = "1"
     var autoPaper = true
@@ -410,6 +438,13 @@ private struct SettingsDraft {
         dailyLossHaltPct = SettingsDraft.plain(settings.dailyLossHalt * 100)
         ddHalfPct = SettingsDraft.plain(settings.ddHalf * 100)
         ddHaltPct = SettingsDraft.plain(settings.ddHalt * 100)
+        strategyCooloffLosses = "\(settings.strategyCooloffLosses)"
+        strategyDisableLosses = "\(settings.strategyDisableLosses)"
+        strategyDisableDays = "\(settings.strategyDisableDays)"
+        strategyCooloffScale = SettingsDraft.plain(settings.strategyCooloffScale)
+        lossStreakHalt = "\(settings.lossStreakHalt)"
+        lossStreakHaltDays = "\(settings.lossStreakHaltDays)"
+        lossStreakResumeScale = SettingsDraft.plain(settings.lossStreakResumeScale)
         commissionWan = SettingsDraft.plain(settings.commission * 10000)
         minCommission = SettingsDraft.plain(settings.minCommission)
         autoPaper = settings.autoPaper

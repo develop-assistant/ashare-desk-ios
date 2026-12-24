@@ -258,10 +258,40 @@ func TestStrategyDisableRecoversAfterCooldown(t *testing.T) {
 		t.Fatalf("停用期内应禁止开仓: %+v", during)
 	}
 
+	// 11-26 之后第 4 个交易日（12-02）仍应停用。
+	boundary := StrategyMapAsOf(trades, s, "2026-12-02")["range"]
+	if !boundary.Disabled() || boundary.Scale != 0 {
+		t.Fatalf("停用期末日前一天仍应禁止开仓: %+v", boundary)
+	}
+
 	// 11-26 之后第 5 个交易日（12-03），应自动转为 cooloff 半仓观察。
 	after := StrategyMapAsOf(trades, s, "2026-12-03")["range"]
 	if after.Disabled() || !after.Cooled() || after.Scale != s.StrategyCooloffScale {
 		t.Fatalf("停用期满后应恢复为半仓观察: %+v", after)
+	}
+
+	// 观察期内出现一笔不亏损平仓，应解除策略冷却。
+	withWin := append(append([]Trade{}, trades...),
+		Trade{ID: id, TS: "2026-12-04", Symbol: "002236", Name: "大华股份", Side: "BUY", Qty: 100, Strategy: "range"},
+		Trade{ID: id + 1, TS: "2026-12-07", Symbol: "002236", Name: "大华股份", Side: "SELL", Qty: 100, Pnl: pnlPtr(10), Strategy: "range"},
+	)
+	normal := StrategyMapAsOf(withWin, s, "2026-12-07")["range"]
+	if normal.Status != "normal" || normal.Scale != 1 {
+		t.Fatalf("不亏损平仓后应恢复正常仓位: %+v", normal)
+	}
+
+	// 观察期内再次亏损，应重新进入停用期。
+	withLoss := append(append([]Trade{}, trades...),
+		Trade{ID: id, TS: "2026-12-04", Symbol: "002236", Name: "大华股份", Side: "BUY", Qty: 100, Strategy: "range"},
+		Trade{ID: id + 1, TS: "2026-12-07", Symbol: "002236", Name: "大华股份", Side: "SELL", Qty: 100, Pnl: pnlPtr(-10), Strategy: "range"},
+	)
+	reDisabled := StrategyMapAsOf(withLoss, s, "2026-12-07")["range"]
+	if !reDisabled.Disabled() || reDisabled.Streak != 5 {
+		t.Fatalf("观察期再次亏损应重新停用: %+v", reDisabled)
+	}
+	reAfter := StrategyMapAsOf(withLoss, s, "2026-12-14")["range"]
+	if reAfter.Disabled() || !reAfter.Cooled() {
+		t.Fatalf("重新停用满 5 个交易日后应再次转为观察仓位: %+v", reAfter)
 	}
 }
 

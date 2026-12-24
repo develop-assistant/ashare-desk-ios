@@ -50,6 +50,12 @@ struct Settings: Codable {
     var ddHalt: Double
     var dailyLossHalt: Double
     var lossStreakHalt: Int
+    var lossStreakHaltDays: Int
+    var lossStreakResumeScale: Double
+    var strategyCooloffLosses: Int
+    var strategyDisableLosses: Int
+    var strategyDisableDays: Int
+    var strategyCooloffScale: Double
     var timeStopDays: Int
     var panicHoldDays: Int
     var minBars: Int

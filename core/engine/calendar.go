@@ -108,11 +108,14 @@ func IsTradingDay(settings Settings, day time.Time) bool {
 
 // TradingDaysAfter 统计 (from, to] 之间（不含 from，含 to）的交易日数量。
 func TradingDaysAfter(settings Settings, from, to time.Time) int {
+	return tradingDaysAfterWithCalendar(LoadTradingCalendar(settings), from, to)
+}
+
+func tradingDaysAfterWithCalendar(cal TradingCalendar, from, to time.Time) int {
 	from, to = dateOnly(from), dateOnly(to)
 	if !to.After(from) {
 		return 0
 	}
-	cal := LoadTradingCalendar(settings)
 	count := 0
 	for cursor := from.AddDate(0, 0, 1); !cursor.After(to); cursor = cursor.AddDate(0, 0, 1) {
 		if isTradingDayWithCalendar(cal, cursor) {

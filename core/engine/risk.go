@@ -148,7 +148,7 @@ func SizeOrder(sig Signal, equity, cash float64, s Settings, riskScale float64, 
 // SelectEntries 赢面排序后再做仓位、板块、现金和策略冷却检查。
 func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Position,
 	account Account, market MarketState, s Settings, trades []Trade,
-	fullExitSymbols map[string]bool, pendingBuySymbols map[string]bool) ([]Order, []string) {
+	fullExitSymbols map[string]bool, pendingBuySymbols map[string]bool, asof string) ([]Order, []string) {
 	fullExitSymbols = nonNilSet(fullExitSymbols)
 	pendingBuySymbols = nonNilSet(pendingBuySymbols)
 	equity := account.Cash
@@ -207,12 +207,14 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 			clusterValue[id] += price * float64(p.Qty)
 		}
 	}
-	asof := ""
-	if len(frames) > 0 {
-		asof = AsOfDate(frames, nil)
-	}
+	asof = strings.TrimSpace(asof)
 	if asof == "" {
-		asof = DateText(Now())
+		if len(frames) > 0 {
+			asof = AsOfDate(frames, nil)
+		}
+		if asof == "" {
+			asof = DateText(Now())
+		}
 	}
 	stats := StrategyMapAsOf(trades, s, asof)
 	type rankedItem struct {

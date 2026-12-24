@@ -112,7 +112,7 @@ func TestSelectEntriesBlocksIlliquidOrder(t *testing.T) {
 	}}
 	account := Account{Cash: 100000, LastEquity: 100000}
 	market := MarketState{Trend: "uptrend", Scale: 1, AllowNew: true}
-	entries, blocked := SelectEntries(signals, frames, nil, account, market, s, nil, nil, nil)
+	entries, blocked := SelectEntries(signals, frames, nil, account, market, s, nil, nil, nil, "")
 	if len(entries) != 0 {
 		t.Fatalf("流动性不足仍放行: %+v", entries)
 	}

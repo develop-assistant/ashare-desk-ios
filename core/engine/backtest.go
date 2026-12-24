@@ -765,9 +765,21 @@ func watchlistFromFrames(frames map[string]*Frame, watchlist []Watch) []Watch {
 		meta[w.Symbol] = w
 	}
 	for _, w := range watchlist {
-		if w.Symbol != "" {
-			meta[w.Symbol] = w
+		if w.Symbol == "" {
+			continue
 		}
+		base := meta[w.Symbol]
+		base.Symbol = w.Symbol
+		if v := strings.TrimSpace(w.Name); v != "" {
+			base.Name = v
+		}
+		if v := strings.TrimSpace(w.Exchange); v != "" {
+			base.Exchange = v
+		}
+		if v := strings.TrimSpace(w.Sector); v != "" {
+			base.Sector = v
+		}
+		meta[w.Symbol] = base
 	}
 	out := []Watch{}
 	for symbol := range frames {
