@@ -21,7 +21,7 @@ struct Watch: Codable, Identifiable, Hashable {
     }
 }
 
-struct Settings: Codable {
+struct Settings: Codable, Equatable {
     var capital: Double
     var maxWatchlist: Int
     var riskHigh: Double

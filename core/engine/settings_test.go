@@ -67,3 +67,13 @@ func TestNegativeCostsFallBackToDefaults(t *testing.T) {
 		t.Errorf("负费率应回退默认，得到 %v/%v", s.Commission, s.MinCommission)
 	}
 }
+
+func TestStrategyDisableLossesNotBelowCooloff(t *testing.T) {
+	s := DefaultSettings()
+	s.StrategyCooloffLosses = 4
+	s.StrategyDisableLosses = 2
+	s.normalize()
+	if s.StrategyDisableLosses < s.StrategyCooloffLosses {
+		t.Fatalf("停用连亏 %d 不应小于降仓连亏 %d", s.StrategyDisableLosses, s.StrategyCooloffLosses)
+	}
+}

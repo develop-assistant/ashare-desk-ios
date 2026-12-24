@@ -375,6 +375,36 @@ func TestRangeSignalBlocksDowntrendBelowMA60(t *testing.T) {
 	}
 }
 
+func TestRangeSignalBlocksPrior60DayLowBreakdown(t *testing.T) {
+	f := NewFrame("002236")
+	start := time.Date(2025, 1, 2, 0, 0, 0, 0, time.Local)
+	// 前 60 根在 10.0~11.0 震荡（高点都在 MA60 上方）；最后一根守住 MA60*0.98 和 MA20*0.94，
+	// 但盘中最低价刺破前 60 日低点 1% 以上（9.80 < 10.0*0.99），应被 priorLow60 拦截。
+	for i := 0; i < 90; i++ {
+		close := 10.4 + 0.1*math.Sin(float64(i)/4)
+		open := close - 0.02
+		high := 10.8
+		low := 10.1
+		if i == 89 {
+			open = 10.20
+			close = 10.30
+			high = 10.40
+			low = 9.80
+		}
+		f.Dates = append(f.Dates, start.AddDate(0, 0, i))
+		f.Open = append(f.Open, open)
+		f.High = append(f.High, high)
+		f.Low = append(f.Low, low)
+		f.Close = append(f.Close, close)
+		f.Volume = append(f.Volume, 1_000_000)
+		f.Amount = append(f.Amount, close*1_000_000)
+	}
+	data := addIndicators(f)
+	if sig := RangeSignal(data, "002236", "大华股份", "AI视觉"); sig != nil {
+		t.Fatalf("跌破前 60 日低点 1%% 以上不应触发区间低吸: %+v", sig)
+	}
+}
+
 func TestSimulateWithWatchlistPreservesSectors(t *testing.T) {
 	frames := map[string]*Frame{
 		"111111": syntheticFrame("111111", 100),

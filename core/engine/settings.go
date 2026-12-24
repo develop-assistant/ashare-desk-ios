@@ -354,6 +354,9 @@ func (s *Settings) normalize() {
 	if s.StrategyDisableLosses <= 0 || s.StrategyDisableLosses > 20 {
 		s.StrategyDisableLosses = d.StrategyDisableLosses
 	}
+	if s.StrategyDisableLosses < s.StrategyCooloffLosses {
+		s.StrategyDisableLosses = s.StrategyCooloffLosses
+	}
 	if s.StrategyDisableDays <= 0 || s.StrategyDisableDays > 120 {
 		s.StrategyDisableDays = d.StrategyDisableDays
 	}

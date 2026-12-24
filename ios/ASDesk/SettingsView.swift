@@ -87,7 +87,7 @@ struct SettingsView: View {
                 } header: {
                     Text("策略冷却与连亏")
                 } footer: {
-                    Text("连续亏损按完整平仓回合计。策略连亏达到停用线后暂停新开仓，满停用交易日转为观察仓位；账户连亏达到停手线后暂停新开仓，冷静期结束按复出系数降仓，直到出现一笔不亏损平仓。卖出和止损不受影响。")
+                    Text("连续亏损按完整平仓回合计。系数按小数填写（0.5 即 50%，范围 0~1）。策略连亏达到停用线后暂停新开仓，满停用交易日转为观察仓位；账户连亏达到停手线后暂停新开仓，冷静期结束按复出系数降仓，直到出现一笔不亏损平仓。卖出和止损不受影响。")
                 }
 
                 Section {
@@ -208,6 +208,11 @@ struct SettingsView: View {
             }
             .onAppear {
                 if let settings = model.state?.settings {
+                    draft = SettingsDraft(settings: settings, cash: model.state?.account.cash)
+                }
+            }
+            .onChange(of: model.state?.settings) { settings in
+                if let settings {
                     draft = SettingsDraft(settings: settings, cash: model.state?.account.cash)
                 }
             }
