@@ -177,7 +177,7 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    LabeledContent("版本", value: "1.1.6")
+                    LabeledContent("版本", value: appVersion)
                     LabeledContent("内核", value: "Go / gomobile")
                     Text("研究工具，不构成投资建议。所有交易由使用人自行决策并承担结果。")
                         .font(.caption)
@@ -277,6 +277,10 @@ struct SettingsView: View {
     }
 
     // 可用资金在账户状态里，保存时单独写回；这里用草稿值做即时预览。
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
+    }
+
     private var draftCash: Double {
         max(0, draft.double(draft.cash, fallback: model.state?.account.cash ?? 0))
     }

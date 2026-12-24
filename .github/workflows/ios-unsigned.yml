@@ -63,6 +63,7 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
           echo "Bundle ID: ${BUNDLE_ID}"
+          echo "App version: $(tr -d '[:space:]' < VERSION)"
           if [[ "${BUNDLE_ID}" == "com.example.asharedesk" ]]; then
             echo "::warning::Bundle ID 仍是默认值，免费签名前请改成全局唯一值。"
           fi

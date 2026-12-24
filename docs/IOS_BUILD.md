@@ -88,6 +88,19 @@ require golang.org/x/mobile v0.0.0-...
 go get -tool golang.org/x/mobile/cmd/gobind@latest
 ```
 
+### 1.4 版本号
+
+App 版本号以仓库根目录的 `VERSION` 为唯一来源：
+
+- `scripts/build-unsigned-ipa.sh` 读取 `VERSION` 写入 `CFBundleShortVersionString`；
+- 设置页“版本”直接读取 `Bundle.main` 的 `CFBundleShortVersionString`，不硬编码；
+- `core/mobile/mobile.go` 的 `Version` 与 Xcode 工程的 `MARKETING_VERSION` 必须与 `VERSION` 一致；
+- `make host` 会运行 `scripts/check-version.sh` 检查一致性，打包脚本也会校验 `Info.plist`。
+
+发布新版本时同时更新 `VERSION`、`core/mobile/mobile.go` 和 `ios/ASDesk.xcodeproj/project.pbxproj` 中的 `MARKETING_VERSION`，再打对应 tag。
+
+---
+
 ---
 
 ## 2. 生成 Go → iOS 框架
