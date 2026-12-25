@@ -111,6 +111,28 @@ func SleeveOf(symbol, name string) string {
 	return SleeveStock
 }
 
+// BoardAllowed 检查账户是否开通该标的所属板块的交易权限。
+func BoardAllowed(symbol, name string, s Settings) (bool, string) {
+	inst := InstrumentFor(symbol, name)
+	if !s.AllowChiNext {
+		if inst.Board == BoardChiNext {
+			return false, "账户未开通创业板权限"
+		}
+		if inst.IsFund && strings.Contains(name, "创业板") {
+			return false, "账户未开通创业板相关 ETF 权限"
+		}
+	}
+	if !s.AllowSTAR {
+		if inst.Board == BoardSTAR {
+			return false, "账户未开通科创板权限"
+		}
+		if inst.IsFund && (strings.HasPrefix(strings.TrimSpace(symbol), "588") || strings.Contains(name, "科创")) {
+			return false, "账户未开通科创板相关 ETF 权限"
+		}
+	}
+	return true, ""
+}
+
 // IsSTName 只按名称判断 ST/*ST。代码本身不携带 ST 状态。
 func IsSTName(name string) bool {
 	return strings.Contains(strings.ToUpper(strings.TrimSpace(name)), "ST")

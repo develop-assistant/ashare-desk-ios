@@ -35,13 +35,17 @@ func AssessOverseas(moves map[string]float64) ExternalRisk {
 		first = false
 	}
 	average := sum / float64(len(moves))
+	if worst <= -0.025 || (len(moves) >= 2 && average <= -0.018) {
+		return ExternalRisk{Scale: 0.5, BlockProTrend: true,
+			Note: "外盘剧烈走弱（" + detail + "）。放弃突破、回踩和区间低吸；情绪确认预算打到五折。外盘上涨不加仓。"}
+	}
 	if worst <= -0.015 || average <= -0.012 {
-		return ExternalRisk{Scale: 0.6, BlockProTrend: true,
-			Note: "外盘走弱（" + detail + "）。放弃突破、回踩和区间低吸；情绪确认预算打到六折。外盘上涨不加仓。"}
+		return ExternalRisk{Scale: 0.6,
+			Note: "外盘走弱（" + detail + "）。风险预算打到六折，不因外盘单日波动直接封杀个股。外盘上涨不加仓。"}
 	}
 	if worst <= -0.008 {
-		return ExternalRisk{Scale: 0.7,
-			Note: "外盘偏弱（" + detail + "）。风险预算打到七折。外盘上涨不加仓。"}
+		return ExternalRisk{Scale: 0.75,
+			Note: "外盘偏弱（" + detail + "）。风险预算打到七五折。外盘上涨不加仓。"}
 	}
 	return ExternalRisk{Scale: 1, Note: "外盘未触发降仓（" + detail + "）。外盘上涨不加仓。"}
 }

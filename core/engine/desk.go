@@ -30,7 +30,7 @@ func LossStreak(trades []Trade) int {
 	outcomes := RoundTripOutcomes(trades)
 	streak := 0
 	for i := len(outcomes) - 1; i >= 0; i-- {
-		if outcomes[i].Pnl < 0 {
+		if outcomes[i].IsDirectionalLoss() {
 			streak++
 		} else {
 			break
@@ -112,35 +112,38 @@ func Decide(args DecideArgs) DecideResult {
 	account.LastEquity = equity
 	account.PeakEquity = peak
 
-	allow := market.AllowNew
-	scale := math.Min(1.0, market.Scale*external.Scale)
+	accountAllow := true
+	accountScale := external.Scale
 	blocked := []string{}
 	notes := []string{external.Note}
 	if drawdown <= -settings.DDHalt {
-		allow = false
-		scale = 0
+		accountAllow = false
+		accountScale = 0
 		blocked = append(blocked, fmt.Sprintf("账户回撤 %.1f%%，达到 %.0f%%，停止新开仓", drawdown*100, settings.DDHalt*100))
 	} else if drawdown <= -settings.DDHalf {
-		scale *= 0.5
+		accountScale *= 0.5
 		notes = append(notes, fmt.Sprintf("账户回撤 %.1f%%，新开仓风险预算再减半", drawdown*100))
 	}
 	if account.DayPnlPct <= -settings.DailyLossHalt {
-		allow = false
+		accountAllow = false
 		blocked = append(blocked, fmt.Sprintf("上一交易日权益下跌 %.1f%%，今天不开新仓", account.DayPnlPct*100))
 	}
 	lossHalt := EvaluateLossHalt(trades, settings, asof)
 	account.LossStreak = lossHalt.Streak
 	if lossHalt.Halted {
-		allow = false
+		accountAllow = false
 		blocked = append(blocked, lossHalt.Reason)
 	} else if lossHalt.Probation {
-		scale *= lossHalt.ResumeScale
+		accountScale *= lossHalt.ResumeScale
 		notes = append(notes, lossHalt.Reason)
 	}
+
+	allow := market.AllowNew && accountAllow
+	scale := math.Min(1.0, market.Scale*accountScale)
 	if !allow {
 		blocked = append(blocked, market.Reason)
 	} else if external.BlockProTrend && !market.PanicOnly {
-		notes = append(notes, "外盘偏弱时，突破、回踩和区间低吸都先停，只留情绪确认。")
+		notes = append(notes, "外盘剧烈走弱时，突破、回踩和区间低吸都先停，只留情绪确认。")
 	}
 	if !allow {
 		market.Scale = 0
@@ -164,7 +167,8 @@ func Decide(args DecideArgs) DecideResult {
 
 	signals := []Signal{}
 	eventNotes := []string{}
-	if allow {
+	hasIndependentETFSignal := false
+	if accountAllow {
 		watchBySymbol := map[string]Watch{}
 		for _, item := range args.Watchlist {
 			watchBySymbol[item.Symbol] = item
@@ -181,6 +185,15 @@ func Decide(args DecideArgs) DecideResult {
 			sector := "其他"
 			if ok {
 				name, sector = meta.Name, meta.Sector
+			}
+			sleeve := SleeveOf(symbol, name)
+			isIndependentETF := sleeve == SleeveETF && InstrumentFor(symbol, name).T0
+			if !allow && !isIndependentETF {
+				continue
+			}
+			if allowed, reason := BoardAllowed(symbol, name, settings); !allowed {
+				blocked = append(blocked, fmt.Sprintf("%s(%s) %s，跳过新开仓", name, symbol, reason))
+				continue
 			}
 			if frame == nil || frame.Len() < settings.MinBars {
 				continue
@@ -219,41 +232,64 @@ func Decide(args DecideArgs) DecideResult {
 			if len(eventItems) > 0 {
 				eventNotes = append(eventNotes, fmt.Sprintf("%s(%s) 事件提示：%s，自行确认影响", name, symbol, eventItems[0].Title))
 			}
-			sleeve := SleeveOf(symbol, name)
 			var sig *Signal
 			if sleeve == SleeveETF {
-				sig = BestETFSignal(frame, symbol, name, sector, market, settings)
+				etfMarket := market
+				if isIndependentETF && (!allow || market.Trend == "downtrend" || market.PanicOnly) {
+					// 黄金/国债/跨境等 T+0 ETF 与沪深300相关性低，大盘走熊时独立评估其自身趋势。
+					etfMarket = MarketState{Trend: "sideways", Scale: 0.7, AllowNew: true}
+				}
+				sig = BestETFSignal(frame, symbol, name, sector, etfMarket, settings)
 			} else {
 				sig = BestSignal(frame, symbol, name, sector, market)
 			}
 			if sig == nil {
 				continue
 			}
-			if market.Trend == "downtrend" && (sig.Strategy == "trend" || sig.Strategy == "etf_trend") {
-				blocked = append(blocked, fmt.Sprintf("%s(%s) 指数空头，不做趋势突破", name, symbol))
-				continue
-			}
-			if market.PanicOnly && sig.Strategy != "panic" && sig.Strategy != "etf_rebalance" {
-				blocked = append(blocked, fmt.Sprintf("%s(%s) 指数只放开情绪修复和 ETF 再平衡", name, symbol))
-				continue
-			}
-			if external.BlockProTrend && (sig.Strategy == "trend" || sig.Strategy == "swing" || sig.Strategy == "range" || sig.Strategy == "etf_trend") {
-				blocked = append(blocked, fmt.Sprintf("%s(%s) 外盘走弱，放弃%s", name, symbol, sig.Stage))
-				continue
+			if !isIndependentETF {
+				if market.Trend == "downtrend" && (sig.Strategy == "trend" || sig.Strategy == "etf_trend") {
+					blocked = append(blocked, fmt.Sprintf("%s(%s) 指数空头，不做趋势突破", name, symbol))
+					continue
+				}
+				if market.PanicOnly && sig.Strategy != "panic" && sig.Strategy != "etf_rebalance" {
+					blocked = append(blocked, fmt.Sprintf("%s(%s) 指数只放开情绪修复和 ETF 再平衡", name, symbol))
+					continue
+				}
+				if external.BlockProTrend && (sig.Strategy == "trend" || sig.Strategy == "swing" || sig.Strategy == "range" || sig.Strategy == "etf_trend") {
+					blocked = append(blocked, fmt.Sprintf("%s(%s) 外盘走弱，放弃%s", name, symbol, sig.Stage))
+					continue
+				}
 			}
 			if veto := HeadlineVeto(headlines[symbol]); veto != "" {
 				blocked = append(blocked, fmt.Sprintf("%s(%s) 出现「%s」，这只票放弃", name, symbol, veto))
 				continue
 			}
+			if isIndependentETF {
+				hasIndependentETFSignal = true
+			}
 			signals = append(signals, *sig)
 		}
 	}
 	entries := []Order{}
-	if allow {
+	if len(signals) > 0 && (allow || hasIndependentETFSignal) {
+		selectMarket := market
+		if !allow && hasIndependentETFSignal {
+			// 大盘走熊停开个股时，独立 T+0 ETF 仍受账户风险折扣与 ETF 系数双层控制。
+			selectMarket = MarketState{
+				Trend:    "sideways",
+				Scale:    math.Min(1.0, 0.7*accountScale),
+				AllowNew: true,
+			}
+		}
 		var more []string
-		entries, more = SelectEntries(signals, args.Frames, positions, account, market, settings,
+		entries, more = SelectEntries(signals, args.Frames, positions, account, selectMarket, settings,
 			trades, fullExit, pendingBuy, asof)
 		blocked = append(blocked, more...)
+		if !allow && len(entries) > 0 {
+			allow = true
+			scale = selectMarket.Scale
+			notes = append(notes, "沪深300偏弱停开个股，仅放开黄金/债券/跨境等独立 T+0 ETF 袖套。")
+		}
 	}
 	if len(exits) == 0 && len(entries) == 0 {
 		notes = append(notes, "今天没有要执行的单子。空仓是允许的结果。")

@@ -77,6 +77,9 @@ struct Settings: Codable, Equatable {
     var deepseekModel: String
     var dataDir: String
     var screenWorkers: Int
+    var screenIncludeEtfs: Bool
+    var allowChinext: Bool
+    var allowStar: Bool
 }
 
 struct Account: Codable {

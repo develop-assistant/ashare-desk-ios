@@ -80,6 +80,7 @@ type ScreenOptions struct {
 	Days          int
 	Symbols       []string
 	IncludeEvents bool
+	IncludeETFs   *bool
 	Refresh       bool
 }
 
@@ -304,10 +305,38 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 		if universe.Note != "" {
 			notes = append(notes, universe.Note)
 		}
+		includeETFs := s.ScreenIncludeETFs
+		if opts.IncludeETFs != nil {
+			includeETFs = *opts.IncludeETFs
+		}
+		stockLimit := limit
+		etfList := []Watch{}
+		if includeETFs {
+			etfList = DefaultETFUniverse
+			if limit < 100 && len(etfList) > 0 {
+				reserve := minInt(len(etfList), maxInt(2, limit/4))
+				if stockLimit > reserve {
+					stockLimit -= reserve
+				}
+			}
+			label += " + ETF观察池"
+		}
+		seenMember := map[string]bool{}
 		for _, w := range universe.Members {
-			if len(members) >= limit {
+			if len(members) >= stockLimit {
 				break
 			}
+			seenMember[w.Symbol] = true
+			members = append(members, screenMember{Symbol: w.Symbol, Name: w.Name, Exchange: w.Exchange, Sector: w.Sector})
+		}
+		for _, w := range etfList {
+			if seenMember[w.Symbol] {
+				continue
+			}
+			if limit < 100 && len(members) >= limit {
+				break
+			}
+			seenMember[w.Symbol] = true
 			members = append(members, screenMember{Symbol: w.Symbol, Name: w.Name, Exchange: w.Exchange, Sector: w.Sector})
 		}
 	}
@@ -344,6 +373,9 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 				if watchSymbols[member.Symbol] {
 					continue
 				}
+				if allowed, _ := BoardAllowed(member.Symbol, member.Name, s); !allowed {
+					continue
+				}
 				f, err := LoadHistory(s, member.Symbol, historyBars, opts.Refresh)
 				if err == nil && f != nil {
 					mu.Lock()
@@ -365,6 +397,10 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 			result.Rejected = append(result.Rejected, Rejected{Symbol: member.Symbol, Name: member.Name, Reason: "已在自选池"})
 			continue
 		}
+		if allowed, reason := BoardAllowed(member.Symbol, member.Name, s); !allowed {
+			result.Rejected = append(result.Rejected, Rejected{Symbol: member.Symbol, Name: member.Name, Reason: reason})
+			continue
+		}
 		upper := strings.ToUpper(member.Name)
 		if strings.Contains(upper, "ST") || strings.Contains(member.Name, "退") {
 			result.Rejected = append(result.Rejected, Rejected{Symbol: member.Symbol, Name: member.Name, Reason: "ST/退市风险"})
@@ -380,15 +416,30 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 			result.Rejected = append(result.Rejected, Rejected{Symbol: member.Symbol, Name: member.Name, Reason: "疑似停牌"})
 			continue
 		}
-		if metrics["history_bars"] < float64(s.ScreenMinHistory) {
+		isETF := IsFundSymbol(member.Symbol)
+		minHistory := float64(s.ScreenMinHistory)
+		minListing := float64(s.ScreenMinListingDays)
+		minAmount := s.ScreenMinAmount
+		if isETF {
+			if minHistory > 250 {
+				minHistory = 250
+			}
+			if minListing > 365 {
+				minListing = 365
+			}
+			if minAmount > 20_000_000 {
+				minAmount = 20_000_000
+			}
+		}
+		if metrics["history_bars"] < minHistory {
 			result.Rejected = append(result.Rejected, Rejected{Symbol: member.Symbol, Name: member.Name, Reason: "历史 K 线不足"})
 			continue
 		}
-		if metrics["listing_days"] < float64(s.ScreenMinListingDays) {
-			result.Rejected = append(result.Rejected, Rejected{Symbol: member.Symbol, Name: member.Name, Reason: "上市不足 2 年"})
+		if metrics["listing_days"] < minListing {
+			result.Rejected = append(result.Rejected, Rejected{Symbol: member.Symbol, Name: member.Name, Reason: "上市时间不足"})
 			continue
 		}
-		if metrics["avg_amount"] < s.ScreenMinAmount {
+		if metrics["avg_amount"] < minAmount {
 			result.Rejected = append(result.Rejected, Rejected{Symbol: member.Symbol, Name: member.Name,
 				Reason: fmt.Sprintf("流动性不足：20日均额 %s", amountText(metrics["avg_amount"]))})
 			continue
@@ -429,14 +480,25 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 	for _, w := range watchlist {
 		sectorCount[w.Sector]++
 	}
+	etfAccepted := 0
+	maxETFAccepted := maxInt(2, top/2)
 	accepted := []Candidate{}
 	for _, candidate := range finalists {
+		isETF := IsFundSymbol(candidate.Symbol)
+		if isETF && etfAccepted >= maxETFAccepted {
+			result.Rejected = append(result.Rejected, Rejected{Symbol: candidate.Symbol, Name: candidate.Name,
+				Reason: "本轮 ETF 候选已达名额上限"})
+			continue
+		}
 		if candidate.Sector != "其他" && sectorCount[candidate.Sector] >= 2 {
 			result.Rejected = append(result.Rejected, Rejected{Symbol: candidate.Symbol, Name: candidate.Name,
 				Reason: "行业已有 2 只：" + candidate.Sector})
 			continue
 		}
 		accepted = append(accepted, candidate)
+		if isETF {
+			etfAccepted++
+		}
 		if candidate.Sector != "其他" {
 			sectorCount[candidate.Sector]++
 		}

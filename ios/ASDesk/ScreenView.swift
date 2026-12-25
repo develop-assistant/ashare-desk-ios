@@ -68,7 +68,7 @@ struct ScreenView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            Text("留空时使用沪深300+中证500 成分，约 800 只；首次筛选需下载日线，可能要几分钟，之后走本地缓存。指数成分接口不可用时自动退回内置观察池。筛选结果不构成推荐。")
+            Text("留空时默认检查沪深300+中证500 成分（约 800 只）及常用 ETF 观察池，并自动过滤账户未开通的板块。首次筛选需下载日线，可能要几分钟，之后走本地缓存。筛选结果不构成推荐。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

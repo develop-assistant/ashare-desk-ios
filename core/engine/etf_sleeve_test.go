@@ -139,3 +139,77 @@ func TestETFTrendSignalAcceptsMomentumAboveOnePercent(t *testing.T) {
 		t.Fatalf("策略 = %q", sig.Strategy)
 	}
 }
+
+func bearIndexFrame(n int) *Frame {
+	f := NewFrame("000300")
+	start := syntheticFrame("x", 2).Dates[0]
+	for i := 0; i < n; i++ {
+		close := 5000.0 - 4.0*float64(i)
+		f.Dates = append(f.Dates, start.AddDate(0, 0, i))
+		f.Open = append(f.Open, close+5)
+		f.High = append(f.High, close+10)
+		f.Low = append(f.Low, close-10)
+		f.Close = append(f.Close, close)
+		f.Volume = append(f.Volume, 1_000_000)
+		f.Amount = append(f.Amount, close*1_000_000)
+	}
+	return addIndicators(f)
+}
+
+func bullFrame(symbol string, n int) *Frame {
+	f := NewFrame(symbol)
+	start := syntheticFrame("x", 2).Dates[0]
+	for i := 0; i < n; i++ {
+		close := 5.0 + 0.025*float64(i) + 0.35*math.Sin(float64(i)/3)
+		f.Dates = append(f.Dates, start.AddDate(0, 0, i))
+		f.Open = append(f.Open, close-0.02)
+		f.High = append(f.High, close+0.12)
+		f.Low = append(f.Low, close-0.12)
+		f.Close = append(f.Close, close)
+		f.Volume = append(f.Volume, 5_000_000)
+		f.Amount = append(f.Amount, close*5_000_000)
+	}
+	return addIndicators(f)
+}
+
+func TestDecideAllowsIndependentT0ETFDuringBearMarket(t *testing.T) {
+	s := DefaultSettings()
+	s.DataDir = t.TempDir()
+	s.MinEV = 0
+	s.MinR = 1.0
+	index := bearIndexFrame(260)
+	if m := MarketFromIndex(index); m.AllowNew {
+		t.Fatalf("测试指数应处于空头停开仓状态: %+v", m)
+	}
+	gold := bullFrame("518880", 260)
+	hs300etf := bullFrame("510300", 260)
+	stock := bullFrame("600036", 260)
+	frames := map[string]*Frame{
+		"518880": gold,
+		"510300": hs300etf,
+		"600036": stock,
+	}
+	watchlist := []Watch{
+		{Symbol: "518880", Name: "黄金ETF", Exchange: "sh", Sector: "ETF-黄金", Sleeve: SleeveETF},
+		{Symbol: "510300", Name: "沪深300ETF", Exchange: "sh", Sector: "ETF-宽基", Sleeve: SleeveETF},
+		{Symbol: "600036", Name: "招商银行", Exchange: "sh", Sector: "金融"},
+	}
+	res := Decide(DecideArgs{
+		Frames: frames, Index: index, Watchlist: watchlist,
+		Account:  Account{Cash: 100000, PeakEquity: 100000, LastEquity: 100000},
+		Settings: s, External: NoExternal(),
+	})
+	if len(res.Plan.Entries) != 1 || res.Plan.Entries[0].Symbol != "518880" {
+		t.Fatalf("大盘熊市下应只放行独立 T+0 黄金 ETF，实际 entries=%+v blocked=%v", res.Plan.Entries, res.Plan.Blocked)
+	}
+
+	// 若账户自身触发回撤熔断，独立 ETF 也必须停止开仓。
+	halted := Decide(DecideArgs{
+		Frames: frames, Index: index, Watchlist: watchlist,
+		Account:  Account{Cash: 80000, PeakEquity: 100000, LastEquity: 80000},
+		Settings: s, External: NoExternal(),
+	})
+	if len(halted.Plan.Entries) != 0 || halted.Plan.AllowNew {
+		t.Fatalf("账户触发回撤熔断时独立 ETF 也必须停手: entries=%+v", halted.Plan.Entries)
+	}
+}

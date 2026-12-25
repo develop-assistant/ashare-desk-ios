@@ -13,9 +13,22 @@ type RoundTrip struct {
 	Name      string  `json:"name"`
 	Strategy  string  `json:"strategy"`
 	Pnl       float64 `json:"pnl"`
+	Fees      float64 `json:"fees,omitempty"`
 	StartDate string  `json:"start_date"`
 	EndDate   string  `json:"end_date"`
 	TradeIDs  []int   `json:"trade_ids"`
+}
+
+// IsDirectionalLoss 判断该回合是否为方向性亏损。
+// 仅因买卖手续费/印花税导致净亏（扣费前保本或微赚）的平仓，不计入连亏熔断。
+func (rt RoundTrip) IsDirectionalLoss() bool {
+	if rt.Pnl >= 0 {
+		return false
+	}
+	if rt.Fees > 0 && rt.Pnl+rt.Fees >= 0 {
+		return false
+	}
+	return true
 }
 
 func roundTripStrategy(v string) string {
@@ -33,6 +46,7 @@ func RoundTripOutcomes(trades []Trade) []RoundTrip {
 	type cycle struct {
 		remaining int
 		pnl       float64
+		fees      float64
 		strategy  string
 		name      string
 		start     string
@@ -50,6 +64,7 @@ func RoundTripOutcomes(trades []Trade) []RoundTrip {
 				open[symbol] = c
 			}
 			c.remaining += t.Qty
+			c.fees += t.Fee + t.Tax
 			if c.name == "" {
 				c.name = t.Name
 			}
@@ -62,11 +77,13 @@ func RoundTripOutcomes(trades []Trade) []RoundTrip {
 			if c == nil {
 				outcomes = append(outcomes, RoundTrip{
 					Symbol: symbol, Name: t.Name, Strategy: roundTripStrategy(t.Strategy),
-					Pnl: round2(*t.Pnl), StartDate: t.TS, EndDate: t.TS, TradeIDs: []int{t.ID},
+					Pnl: round2(*t.Pnl), Fees: round2(t.Fee + t.Tax),
+					StartDate: t.TS, EndDate: t.TS, TradeIDs: []int{t.ID},
 				})
 				continue
 			}
 			c.pnl += *t.Pnl
+			c.fees += t.Fee + t.Tax
 			c.remaining -= t.Qty
 			if c.name == "" {
 				c.name = t.Name
@@ -78,7 +95,8 @@ func RoundTripOutcomes(trades []Trade) []RoundTrip {
 			if c.remaining <= 0 {
 				outcomes = append(outcomes, RoundTrip{
 					Symbol: symbol, Name: c.name, Strategy: roundTripStrategy(c.strategy),
-					Pnl: round2(c.pnl), StartDate: c.start, EndDate: t.TS, TradeIDs: append([]int(nil), c.ids...),
+					Pnl: round2(c.pnl), Fees: round2(c.fees),
+					StartDate: c.start, EndDate: t.TS, TradeIDs: append([]int(nil), c.ids...),
 				})
 				delete(open, symbol)
 			}
@@ -100,7 +118,7 @@ func roundTripStrategyStreaks(outcomes []RoundTrip) map[string]strategyStreakInf
 		if key == "" {
 			key = "manual"
 		}
-		if rt.Pnl < 0 {
+		if rt.IsDirectionalLoss() {
 			info := streaks[key]
 			info.streak++
 			info.lastLossDate = rt.EndDate
@@ -142,7 +160,7 @@ func EvaluateLossHalt(trades []Trade, s Settings, asof string) LossHaltState {
 	outcomes := RoundTripOutcomes(trades)
 	lastEnd := ""
 	for i := len(outcomes) - 1; i >= 0; i-- {
-		if outcomes[i].Pnl < 0 {
+		if outcomes[i].IsDirectionalLoss() {
 			lastEnd = outcomes[i].EndDate
 			break
 		}

@@ -295,6 +295,26 @@ func TestStrategyDisableRecoversAfterCooldown(t *testing.T) {
 	}
 }
 
+// 价差保本或微赚、仅因手续费变成净负收益的平仓，不计入方向性连亏。
+func TestFeeOnlyMicroLossExemptFromLossStreak(t *testing.T) {
+	trades := []Trade{
+		{ID: 1, TS: "2026-12-04", Symbol: "002236", Name: "大华股份", Side: "BUY", Price: 15.01, Qty: 500, Fee: 6, Strategy: "manual"},
+		{ID: 2, TS: "2026-12-07", Symbol: "002236", Name: "大华股份", Side: "SELL", Price: 15.03, Qty: 200, Fee: 3.5, Pnl: pnlPtr(-1.9), Strategy: "manual"},
+		{ID: 3, TS: "2026-12-10", Symbol: "002236", Name: "大华股份", Side: "SELL", Price: 15.03, Qty: 300, Fee: 4.25, Pnl: pnlPtr(-1.85), Strategy: "manual"},
+	}
+	if got := LossStreak(trades); got != 0 {
+		t.Fatalf("纯手续费微亏不应计入连亏: got=%d", got)
+	}
+	// 真正方向性亏损仍计入连亏。
+	trades = append(trades,
+		Trade{ID: 4, TS: "2026-12-11", Symbol: "600938", Name: "中国海油", Side: "BUY", Price: 31.68, Qty: 200, Fee: 6, Strategy: "manual"},
+		Trade{ID: 5, TS: "2026-12-14", Symbol: "600938", Name: "中国海油", Side: "SELL", Price: 28.92, Qty: 200, Fee: 4.89, Pnl: pnlPtr(-562.89), Strategy: "manual"},
+	)
+	if got := LossStreak(trades); got != 1 {
+		t.Fatalf("方向性亏损应计入 1 笔连亏: got=%d", got)
+	}
+}
+
 func twoDigit(n int) string {
 	if n < 10 {
 		return "0" + itoa(n)

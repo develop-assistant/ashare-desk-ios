@@ -76,7 +76,7 @@ func Qualify(sig Signal, f *Frame, s Settings) (bool, string) {
 	return true, ""
 }
 
-func riskFraction(ev float64, s Settings, strategy string) float64 {
+func riskFraction(ev float64, s Settings, strategy, marketTrend string) float64 {
 	var base float64
 	switch {
 	case ev >= 82:
@@ -94,6 +94,10 @@ func riskFraction(ev float64, s Settings, strategy string) float64 {
 	}
 	if strategy == "range" || strategy == "wash" {
 		return math.Min(base, s.RiskMid)
+	}
+	// 多头市场下只对高赢面趋势突破单适度倾斜，扩大主升浪有效仓位与分批止盈空间。
+	if strategy == "trend" && marketTrend == "uptrend" && ev >= 82 {
+		return math.Min(base*1.25, 0.012)
 	}
 	return base
 }
@@ -280,7 +284,7 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 		if hasStat {
 			scale *= stat.Scale
 		}
-		frac := riskFraction(ev, s, sig.Strategy)
+		frac := riskFraction(ev, s, sig.Strategy, market.Trend)
 		order, sizeReason := SizeOrder(sig, equity, account.Cash-reserved, s, scale, &frac)
 		if order == nil {
 			blocked = append(blocked, label+" "+sizeReason)

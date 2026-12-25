@@ -446,3 +446,95 @@ func TestSimulateWithWatchlistPreservesSectors(t *testing.T) {
 		t.Fatalf("未知代码不应被合并到同一板块: %+v", unknownResolved)
 	}
 }
+
+func TestTrendRunnerAfterHalfTakenSkipsMA20Exit(t *testing.T) {
+	s := DefaultSettings()
+	f := syntheticFrame("002236", 100)
+	idx := f.Len() - 1
+	// 构造跌破 MA20 且 MACD 死叉的最后一根 K 线，但仍高于保护性止损。
+	f.Ind["MA20"][idx] = 20.0
+	f.Ind["DIF"][idx] = 0.1
+	f.Ind["DEA"][idx] = 0.2
+	f.Close[idx] = 19.5
+
+	pos := Position{
+		Symbol: "002236", Name: "大华股份", Qty: 100,
+		EntryPrice: 18.0, Stop: 18.5, Target: 22.0,
+		Strategy: "trend", HalfTaken: true, OpenedOn: DateText(f.Dates[60]),
+	}
+	exits := PlanExits(map[string]*Frame{"002236": f}, []Position{pos}, s)
+	if len(exits) != 0 {
+		t.Fatalf("已减半仓且未触及移动止损时，不应被 MA20+MACD 提前全清: %+v", exits)
+	}
+	// 没减半仓时仍应按趋势破坏规则离场。
+	pos.HalfTaken = false
+	exits = PlanExits(map[string]*Frame{"002236": f}, []Position{pos}, s)
+	if len(exits) != 1 || exits[0].ExitKind != "trend" {
+		t.Fatalf("未减半仓时应触发 trend 离场: %+v", exits)
+	}
+}
+
+func TestAssessOverseasThresholds(t *testing.T) {
+	mild := AssessOverseas(map[string]float64{"恒生": -0.013})
+	if mild.BlockProTrend || mild.Scale != 0.6 {
+		t.Fatalf("恒生单日 -1.3%% 应仅降仓到 0.6 而不直接封杀顺势: %+v", mild)
+	}
+	crash := AssessOverseas(map[string]float64{"恒生": -0.022, "标普": -0.019})
+	if !crash.BlockProTrend || crash.Scale != 0.5 {
+		t.Fatalf("双指数均跌超 -1.8%% 应触发 BlockProTrend 与 0.5 降仓: %+v", crash)
+	}
+}
+
+func TestScreenFiltersBoardsAndIncludesETFs(t *testing.T) {
+	s := DefaultSettings()
+	s.DataDir = t.TempDir()
+	s.AllowChiNext = false
+	s.AllowSTAR = false
+	s.ScreenIncludeETFs = true
+	s.ScreenMinHistory = 120
+	s.ScreenMinListingDays = 60
+	s.ScreenMinAmount = 1_000_000
+	s.ScreenMaxVol = 1.0
+	s.ScreenMaxCorr = 1.0
+	if err := SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+
+	// 准备离线缓存：指数、1只主板自选、1只非自选主板候选(600519)、创业板(300750)、科创板(688981)、黄金ETF(518880)。
+	saveCache(s, recentFrame("000300", 140))
+	saveCache(s, recentFrame("600036", 140))
+	saveCache(s, recentFrame("600519", 140))
+	saveCache(s, recentFrame("300750", 140))
+	saveCache(s, recentFrame("688981", 140))
+	saveCache(s, recentFrame("518880", 140))
+
+	if err := writeScreenUniverseCache(s, universeCache{
+		AsOf: Now(), Label: "沪深300+中证500", Source: "测试",
+		Members: append([]Watch{
+			{Symbol: "600519", Name: "贵州茅台", Exchange: "sh", Sector: "白酒"},
+			{Symbol: "300750", Name: "宁德时代", Exchange: "sz", Sector: "电池"},
+			{Symbol: "688981", Name: "中芯国际", Exchange: "sh", Sector: "半导体"},
+		}, testMembers(600, 601000)...),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	desk, err := NewDesk(s.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := desk.Screen(ScreenOptions{Days: 100, Top: 10, Limit: 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, c := range res.Passed {
+		got[c.Symbol] = true
+	}
+	if !got["518880"] || !got["600519"] {
+		t.Fatalf("应包含黄金 ETF 与主板候选: passed=%+v rejected=%+v", res.Passed, res.Rejected)
+	}
+	if got["300750"] || got["688981"] || got["588000"] || got["159915"] {
+		t.Fatalf("关闭创业板/科创板后不应通过 300/688 及相关 ETF 候选: passed=%+v", res.Passed)
+	}
+}

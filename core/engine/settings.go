@@ -91,6 +91,10 @@ type Settings struct {
 	ScreenMaxCorr        float64 `json:"screen_max_corr"`
 	ScreenMaxVol         float64 `json:"screen_max_vol"`
 	ScreenWorkers        int     `json:"screen_workers"`
+	ScreenIncludeETFs    bool    `json:"screen_include_etfs"`
+
+	AllowChiNext bool `json:"allow_chinext"`
+	AllowSTAR    bool `json:"allow_star"`
 
 	TopN                  int     `json:"top_n"`
 	DDHalf                float64 `json:"dd_half"`
@@ -181,6 +185,10 @@ func DefaultSettings() Settings {
 		ScreenMaxCorr:        0.75,
 		ScreenMaxVol:         0.45,
 		ScreenWorkers:        3,
+		ScreenIncludeETFs:    true,
+
+		AllowChiNext: true,
+		AllowSTAR:    true,
 
 		TopN:                  3,
 		DDHalf:                0.08,

@@ -100,6 +100,16 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("允许创业板 (300/301)", isOn: $draft.allowChinext)
+                    Toggle("允许科创板 (688/689)", isOn: $draft.allowStar)
+                    Toggle("候选筛选包含 ETF", isOn: $draft.screenIncludeEtfs)
+                } header: {
+                    Text("板块权限与筛选")
+                } footer: {
+                    Text("未开通创业板或科创板权限时关闭对应开关，筛选与计划都会跳过该板块及其主题 ETF。")
+                }
+
+                Section {
                     Toggle("自动填写模拟盘", isOn: $draft.autoPaper)
                     Toggle("检查公告事件", isOn: $draft.useNews)
                     Toggle("自动检查解禁", isOn: $draft.autoEvents)
@@ -292,6 +302,9 @@ struct SettingsView: View {
             "auto_paper": draft.autoPaper,
             "use_news": draft.useNews,
             "auto_events": draft.autoEvents,
+            "screen_include_etfs": draft.screenIncludeEtfs,
+            "allow_chinext": draft.allowChinext,
+            "allow_star": draft.allowStar,
             "reminder_enabled": draft.reminderEnabled,
             "reminder_time": draft.reminderTime,
             "deepseek_key": draft.deepseekKey,
@@ -410,6 +423,9 @@ private struct SettingsDraft {
     var autoPaper = true
     var useNews = true
     var autoEvents = true
+    var screenIncludeEtfs = true
+    var allowChinext = true
+    var allowStar = true
     var reminderEnabled = true
     var reminderTime = "15:35"
     var deepseekKey = ""
@@ -459,6 +475,9 @@ private struct SettingsDraft {
         autoPaper = settings.autoPaper
         useNews = settings.useNews
         autoEvents = settings.autoEvents
+        screenIncludeEtfs = settings.screenIncludeEtfs
+        allowChinext = settings.allowChinext
+        allowStar = settings.allowStar
         reminderEnabled = settings.reminderEnabled
         reminderTime = settings.reminderTime
         deepseekKey = settings.deepseekKey

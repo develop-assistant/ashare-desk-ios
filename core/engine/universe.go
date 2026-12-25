@@ -27,6 +27,32 @@ const (
 	screenUniverseFile = "screen_universe.json"
 )
 
+// DefaultETFUniverse 流动性较好的常用场内 ETF 观察池，覆盖黄金/债券/跨境/红利/宽基/行业，
+// 用于在候选筛选中补充与沪深300低相关、可独立运行的资产。
+var DefaultETFUniverse = []Watch{
+	{Symbol: "518880", Name: "黄金ETF", Exchange: "sh", Sector: "ETF-黄金", Sleeve: SleeveETF},
+	{Symbol: "511010", Name: "国债ETF", Exchange: "sh", Sector: "ETF-债券", Sleeve: SleeveETF},
+	{Symbol: "511260", Name: "十年国债ETF", Exchange: "sh", Sector: "ETF-债券", Sleeve: SleeveETF},
+	{Symbol: "513100", Name: "纳指ETF", Exchange: "sh", Sector: "ETF-跨境", Sleeve: SleeveETF},
+	{Symbol: "513500", Name: "标普500ETF", Exchange: "sh", Sector: "ETF-跨境", Sleeve: SleeveETF},
+	{Symbol: "159920", Name: "恒生ETF", Exchange: "sz", Sector: "ETF-跨境", Sleeve: SleeveETF},
+	{Symbol: "513050", Name: "中概互联ETF", Exchange: "sh", Sector: "ETF-跨境", Sleeve: SleeveETF},
+	{Symbol: "159985", Name: "豆粕ETF", Exchange: "sz", Sector: "ETF-商品", Sleeve: SleeveETF},
+	{Symbol: "510880", Name: "红利ETF", Exchange: "sh", Sector: "ETF-红利", Sleeve: SleeveETF},
+	{Symbol: "515180", Name: "100红利ETF", Exchange: "sh", Sector: "ETF-红利", Sleeve: SleeveETF},
+	{Symbol: "510300", Name: "沪深300ETF", Exchange: "sh", Sector: "ETF-宽基", Sleeve: SleeveETF},
+	{Symbol: "510500", Name: "中证500ETF", Exchange: "sh", Sector: "ETF-宽基", Sleeve: SleeveETF},
+	{Symbol: "510050", Name: "上证50ETF", Exchange: "sh", Sector: "ETF-宽基", Sleeve: SleeveETF},
+	{Symbol: "512100", Name: "中证1000ETF", Exchange: "sh", Sector: "ETF-宽基", Sleeve: SleeveETF},
+	{Symbol: "159915", Name: "创业板ETF", Exchange: "sz", Sector: "ETF-宽基", Sleeve: SleeveETF},
+	{Symbol: "588000", Name: "科创50ETF", Exchange: "sh", Sector: "ETF-宽基", Sleeve: SleeveETF},
+	{Symbol: "512800", Name: "银行ETF", Exchange: "sh", Sector: "ETF-金融", Sleeve: SleeveETF},
+	{Symbol: "512480", Name: "半导体ETF", Exchange: "sh", Sector: "ETF-科技", Sleeve: SleeveETF},
+	{Symbol: "512660", Name: "军工ETF", Exchange: "sh", Sector: "ETF-军工", Sleeve: SleeveETF},
+	{Symbol: "512010", Name: "医药ETF", Exchange: "sh", Sector: "ETF-医药", Sleeve: SleeveETF},
+	{Symbol: "515030", Name: "新能源车ETF", Exchange: "sh", Sector: "ETF-新能源", Sleeve: SleeveETF},
+}
+
 // screenUniverseInfo 是一次筛选使用的股票池。
 type screenUniverseInfo struct {
 	Label    string

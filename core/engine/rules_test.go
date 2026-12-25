@@ -217,3 +217,28 @@ func TestSettleDividendTax(t *testing.T) {
 		t.Fatalf("持有期未知时应提示不自动扣税，tax=%v note=%s", tax, note)
 	}
 }
+
+func TestBoardAllowedChiNextAndSTAR(t *testing.T) {
+	s := DefaultSettings()
+	s.AllowChiNext = false
+	s.AllowSTAR = false
+
+	if ok, _ := BoardAllowed("600036", "招商银行", s); !ok {
+		t.Fatal("主板股票应允许")
+	}
+	if ok, _ := BoardAllowed("518880", "黄金ETF", s); !ok {
+		t.Fatal("普通黄金 ETF 应允许")
+	}
+	if ok, _ := BoardAllowed("300750", "宁德时代", s); ok {
+		t.Fatal("关闭创业板后 300 股票应被拦截")
+	}
+	if ok, _ := BoardAllowed("159915", "创业板ETF", s); ok {
+		t.Fatal("关闭创业板后创业板 ETF 应被拦截")
+	}
+	if ok, _ := BoardAllowed("688981", "中芯国际", s); ok {
+		t.Fatal("关闭科创板后 688 股票应被拦截")
+	}
+	if ok, _ := BoardAllowed("588000", "科创50ETF", s); ok {
+		t.Fatal("关闭科创板后 588 ETF 应被拦截")
+	}
+}

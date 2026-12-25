@@ -74,7 +74,7 @@ func PlanExits(frames map[string]*Frame, positions []Position, s Settings) []Ord
 			orders = append(orders, full)
 			continue
 		}
-		if pos.Strategy == "trend" {
+		if pos.Strategy == "trend" && !pos.HalfTaken {
 			ma20 := f.At("MA20", idx)
 			macdDead := false
 			if Valid(f.At("DIF", idx)) && Valid(f.At("DEA", idx)) {
@@ -119,7 +119,11 @@ func PlanExits(frames map[string]*Frame, positions []Position, s Settings) []Ord
 			orders = append(orders, full)
 			continue
 		}
-		if held >= s.TimeStopDays && price < pos.EntryPrice*(1+s.TimeStopMinProfit) {
+		timeStopDays := s.TimeStopDays
+		if pos.Strategy == "trend" {
+			timeStopDays = maxInt(s.TimeStopDays+5, 15)
+		}
+		if !pos.HalfTaken && held >= timeStopDays && price < pos.EntryPrice*(1+s.TimeStopMinProfit) {
 			full.Reason = fmt.Sprintf("持有%d个交易日仍无明显盈利，时间止损", held)
 			full.ExitKind = "time"
 			orders = append(orders, full)
