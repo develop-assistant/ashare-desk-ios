@@ -500,13 +500,13 @@ func TestScreenFiltersBoardsAndIncludesETFs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 准备离线缓存：指数、1只主板自选、1只非自选主板候选(600519)、创业板(300750)、科创板(688981)、黄金ETF(518880)。
+	// 准备离线缓存：指数、1只主板自选、1只非自选主板候选(600519)、创业板(300750)、科创板(688981)、非自选商品ETF(159985)。
 	saveCache(s, recentFrame("000300", 140))
 	saveCache(s, recentFrame("600036", 140))
 	saveCache(s, recentFrame("600519", 140))
 	saveCache(s, recentFrame("300750", 140))
 	saveCache(s, recentFrame("688981", 140))
-	saveCache(s, recentFrame("518880", 140))
+	saveCache(s, recentFrame("159985", 140))
 
 	if err := writeScreenUniverseCache(s, universeCache{
 		AsOf: Now(), Label: "沪深300+中证500", Source: "测试",
@@ -523,7 +523,7 @@ func TestScreenFiltersBoardsAndIncludesETFs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := desk.Screen(ScreenOptions{Days: 100, Top: 10, Limit: 30})
+	res, err := desk.Screen(ScreenOptions{Days: 100, Top: 10, Limit: 40})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,8 +531,8 @@ func TestScreenFiltersBoardsAndIncludesETFs(t *testing.T) {
 	for _, c := range res.Passed {
 		got[c.Symbol] = true
 	}
-	if !got["518880"] || !got["600519"] {
-		t.Fatalf("应包含黄金 ETF 与主板候选: passed=%+v rejected=%+v", res.Passed, res.Rejected)
+	if !got["159985"] || !got["600519"] {
+		t.Fatalf("应包含非自选 ETF(159985) 与主板候选: passed=%+v rejected=%+v", res.Passed, res.Rejected)
 	}
 	if got["300750"] || got["688981"] || got["588000"] || got["159915"] {
 		t.Fatalf("关闭创业板/科创板后不应通过 300/688 及相关 ETF 候选: passed=%+v", res.Passed)

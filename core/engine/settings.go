@@ -23,14 +23,8 @@ var DefaultWatchlist = []Watch{
 	{Symbol: "600900", Name: "长江电力", Exchange: "sh", Sector: "电力公用"},
 	{Symbol: "600276", Name: "恒瑞医药", Exchange: "sh", Sector: "医药"},
 	{Symbol: "600584", Name: "长电科技", Exchange: "sh", Sector: "半导体"},
-	{Symbol: "000088", Name: "盐田港", Exchange: "sz", Sector: "航运港口"},
 	{Symbol: "000513", Name: "丽珠集团", Exchange: "sz", Sector: "医药"},
-	{Symbol: "002032", Name: "苏泊尔", Exchange: "sz", Sector: "家电"},
-	{Symbol: "001965", Name: "招商公路", Exchange: "sz", Sector: "铁路公路"},
 	{Symbol: "002027", Name: "分众传媒", Exchange: "sz", Sector: "广告营销"},
-	{Symbol: "600023", Name: "浙能电力", Exchange: "sh", Sector: "电力公用"},
-	{Symbol: "600098", Name: "广州发展", Exchange: "sh", Sector: "电力公用"},
-	{Symbol: "600177", Name: "雅戈尔", Exchange: "sh", Sector: "服装家纺"},
 	{Symbol: "600406", Name: "国电南瑞", Exchange: "sh", Sector: "电网设备"},
 	{Symbol: "601138", Name: "工业富联", Exchange: "sh", Sector: "AI算力"},
 	{Symbol: "000988", Name: "华工科技", Exchange: "sz", Sector: "AI算力"},
@@ -39,6 +33,12 @@ var DefaultWatchlist = []Watch{
 	{Symbol: "600941", Name: "中国移动", Exchange: "sh", Sector: "通信运营"},
 	{Symbol: "603501", Name: "韦尔股份", Exchange: "sh", Sector: "半导体"},
 	{Symbol: "603690", Name: "至纯科技", Exchange: "sh", Sector: "半导体"},
+	{Symbol: "518880", Name: "黄金ETF", Exchange: "sh", Sector: "ETF-黄金", Sleeve: SleeveETF},
+	{Symbol: "513100", Name: "纳指ETF", Exchange: "sh", Sector: "ETF-跨境", Sleeve: SleeveETF},
+	{Symbol: "513500", Name: "标普500ETF", Exchange: "sh", Sector: "ETF-跨境", Sleeve: SleeveETF},
+	{Symbol: "159920", Name: "恒生ETF", Exchange: "sz", Sector: "ETF-跨境", Sleeve: SleeveETF},
+	{Symbol: "510880", Name: "红利ETF", Exchange: "sh", Sector: "ETF-红利", Sleeve: SleeveETF},
+	{Symbol: "512480", Name: "半导体ETF", Exchange: "sh", Sector: "ETF-科技", Sleeve: SleeveETF},
 }
 
 // Settings 资金、纪律与数据参数。与 Python 版字段一一对应，避免无意改坏纪律。
