@@ -43,7 +43,9 @@ func (d *Desk) ExportBackup() (string, error) {
 
 // ImportBackup 用备份整体替换当前账本和设置。导入前请确认已经备份过当前数据。
 func (d *Desk) ImportBackup(text string) (string, error) {
-	var backup Backup
+	// 以当前默认设置为底反序列化，旧备份缺少的新字段保留默认值，
+	// 不会被 bool 零值误关（例如 screen_include_etfs）。
+	backup := Backup{Settings: DefaultSettings()}
 	if err := json.Unmarshal([]byte(text), &backup); err != nil {
 		return "", fmt.Errorf("备份文件不是有效 JSON：%v", err)
 	}

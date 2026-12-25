@@ -110,6 +110,31 @@ func TestExportImportBackupRoundTrip(t *testing.T) {
 	}
 }
 
+func TestImportLegacyBackupKeepsNewSettingDefaults(t *testing.T) {
+	desk, err := NewDesk(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"format":"ashare-desk-backup","version":1,"state":{"watchlist_seeded":true},"settings":{"capital":50000}}`
+	if _, err := desk.ImportBackup(legacy); err != nil {
+		t.Fatalf("导入旧备份失败: %v", err)
+	}
+	got := desk.Settings()
+	def := DefaultSettings()
+	if !got.ScreenIncludeETFs {
+		t.Fatal("旧备份缺少 screen_include_etfs 时应保留默认开启")
+	}
+	if got.AllowChiNext || got.AllowSTAR {
+		t.Fatalf("旧备份缺少板块权限字段时应保留默认关闭: chinext=%v star=%v", got.AllowChiNext, got.AllowSTAR)
+	}
+	if got.Capital != 50000 {
+		t.Fatalf("旧备份已有字段应被导入: capital=%v", got.Capital)
+	}
+	if got.MaxWatchlist != def.MaxWatchlist || got.Commission != def.Commission {
+		t.Fatalf("旧备份缺失字段应保留默认值: %+v", got)
+	}
+}
+
 func TestImportRejectsForeignFile(t *testing.T) {
 	desk, err := NewDesk(t.TempDir())
 	if err != nil {

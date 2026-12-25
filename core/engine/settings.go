@@ -187,8 +187,8 @@ func DefaultSettings() Settings {
 		ScreenWorkers:        3,
 		ScreenIncludeETFs:    true,
 
-		AllowChiNext: true,
-		AllowSTAR:    true,
+		AllowChiNext: false,
+		AllowSTAR:    false,
 
 		TopN:                  3,
 		DDHalf:                0.08,

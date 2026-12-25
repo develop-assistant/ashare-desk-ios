@@ -2,6 +2,7 @@ package engine
 
 import (
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -202,6 +203,9 @@ func TestDecideAllowsIndependentT0ETFDuringBearMarket(t *testing.T) {
 	if len(res.Plan.Entries) != 1 || res.Plan.Entries[0].Symbol != "518880" {
 		t.Fatalf("大盘熊市下应只放行独立 T+0 黄金 ETF，实际 entries=%+v blocked=%v", res.Plan.Entries, res.Plan.Blocked)
 	}
+	if !strings.Contains(res.Plan.MarketText, "仅放开独立 T+0 ETF 袖套") {
+		t.Fatalf("仅独立 ETF 放行时市场文案应与计划一致: %q", res.Plan.MarketText)
+	}
 
 	// 若账户自身触发回撤熔断，独立 ETF 也必须停止开仓。
 	halted := Decide(DecideArgs{
@@ -211,5 +215,52 @@ func TestDecideAllowsIndependentT0ETFDuringBearMarket(t *testing.T) {
 	})
 	if len(halted.Plan.Entries) != 0 || halted.Plan.AllowNew {
 		t.Fatalf("账户触发回撤熔断时独立 ETF 也必须停手: entries=%+v", halted.Plan.Entries)
+	}
+}
+
+func TestDecideBlocksCrossBorderEquityETFOnExternalCrash(t *testing.T) {
+	s := DefaultSettings()
+	s.DataDir = t.TempDir()
+	s.MinEV = 0
+	s.MinR = 1.0
+	index := bullFrame("000300", 260)
+	if m := MarketFromIndex(index); !m.AllowNew {
+		t.Fatalf("测试指数应允许正常开仓: %+v", m)
+	}
+	frames := map[string]*Frame{
+		"513100": bullFrame("513100", 260),
+		"518880": bullFrame("518880", 260),
+	}
+	watchlist := []Watch{
+		{Symbol: "513100", Name: "纳指ETF", Exchange: "sh", Sector: "ETF-跨境", Sleeve: SleeveETF},
+		{Symbol: "518880", Name: "黄金ETF", Exchange: "sh", Sector: "ETF-黄金", Sleeve: SleeveETF},
+	}
+	ext := AssessOverseas(map[string]float64{"恒生": -0.022, "标普": -0.019})
+	if !ext.BlockProTrend {
+		t.Fatalf("测试外盘应触发 BlockProTrend: %+v", ext)
+	}
+	res := Decide(DecideArgs{
+		Frames: frames, Index: index, Watchlist: watchlist,
+		Account:  Account{Cash: 100000, PeakEquity: 100000, LastEquity: 100000},
+		Settings: s, External: ext,
+	})
+	got := map[string]bool{}
+	for _, e := range res.Plan.Entries {
+		got[e.Symbol] = true
+	}
+	if got["513100"] {
+		t.Fatalf("外盘剧烈走弱时跨境权益 ETF 不应生成趋势买入: entries=%+v", res.Plan.Entries)
+	}
+	if !got["518880"] {
+		t.Fatalf("外盘剧烈走弱时防守型黄金 ETF 仍应可独立开仓: entries=%+v blocked=%v", res.Plan.Entries, res.Plan.Blocked)
+	}
+	found := false
+	for _, item := range res.Plan.Blocked {
+		if strings.Contains(item, "纳指ETF(513100)") && strings.Contains(item, "外盘走弱") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("缺少跨境权益 ETF 的外盘拦截说明: %+v", res.Plan.Blocked)
 	}
 }

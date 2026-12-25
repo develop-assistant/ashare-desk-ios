@@ -313,6 +313,64 @@ func TestFeeOnlyMicroLossExemptFromLossStreak(t *testing.T) {
 	if got := LossStreak(trades); got != 1 {
 		t.Fatalf("方向性亏损应计入 1 笔连亏: got=%d", got)
 	}
+
+	// 纯手续费亏损夹在方向性亏损中间应保持中性：不增加连亏，也不清零已有连亏。
+	seq := []Trade{
+		{ID: 10, TS: "2026-12-01", Symbol: "002236", Name: "大华股份", Side: "BUY", Qty: 100, Strategy: "manual"},
+		{ID: 11, TS: "2026-12-02", Symbol: "002236", Name: "大华股份", Side: "SELL", Qty: 100, Pnl: pnlPtr(-10), Strategy: "manual"},
+		{ID: 12, TS: "2026-12-03", Symbol: "002236", Name: "大华股份", Side: "BUY", Qty: 100, Strategy: "manual"},
+		{ID: 13, TS: "2026-12-04", Symbol: "002236", Name: "大华股份", Side: "SELL", Qty: 100, Pnl: pnlPtr(-10), Strategy: "manual"},
+		{ID: 14, TS: "2026-12-07", Symbol: "002236", Name: "大华股份", Side: "BUY", Qty: 100, Fee: 6, Strategy: "manual"},
+		{ID: 15, TS: "2026-12-08", Symbol: "002236", Name: "大华股份", Side: "SELL", Qty: 100, Fee: 3, Pnl: pnlPtr(-1), Strategy: "manual"},
+		{ID: 16, TS: "2026-12-09", Symbol: "002236", Name: "大华股份", Side: "BUY", Qty: 100, Strategy: "manual"},
+		{ID: 17, TS: "2026-12-10", Symbol: "002236", Name: "大华股份", Side: "SELL", Qty: 100, Pnl: pnlPtr(-10), Strategy: "manual"},
+	}
+	if got := LossStreak(seq); got != 3 {
+		t.Fatalf("纯手续费亏损应保持中性，连亏应仍为 3: got=%d", got)
+	}
+
+	// 账户处于观察期时，出现纯手续费亏损也不应解除观察期。
+	s := DefaultSettings()
+	s.DataDir = t.TempDir()
+	probation := append(lossCycleTrades(),
+		Trade{ID: 100, TS: "2026-12-17", Symbol: "002236", Name: "大华股份", Side: "BUY", Qty: 100, Fee: 6, Strategy: "manual"},
+		Trade{ID: 101, TS: "2026-12-18", Symbol: "002236", Name: "大华股份", Side: "SELL", Qty: 100, Fee: 3, Pnl: pnlPtr(-1), Strategy: "manual"},
+	)
+	st := EvaluateLossHalt(probation, s, "2026-12-18")
+	if st.Streak != 4 || st.Halted || !st.Probation || st.ResumeScale != 0.5 {
+		t.Fatalf("纯手续费亏损不应解除账户观察期: %+v", st)
+	}
+}
+
+func TestFeeOnlyLossIsNeutralForStrategyCooloff(t *testing.T) {
+	s := DefaultSettings()
+	s.DataDir = t.TempDir()
+	trades := []Trade{}
+	id := 1
+	for cycle := 0; cycle < 3; cycle++ {
+		day := 1 + cycle*4
+		trades = append(trades,
+			Trade{ID: id, TS: "2026-12-" + twoDigit(day), Symbol: "002236", Name: "大华股份", Side: "BUY", Qty: 100, Strategy: "swing"},
+			Trade{ID: id + 1, TS: "2026-12-" + twoDigit(day+1), Symbol: "002236", Name: "大华股份", Side: "SELL", Qty: 100, Pnl: pnlPtr(-10), Strategy: "swing"},
+		)
+		id += 2
+	}
+	trades = append(trades,
+		Trade{ID: id, TS: "2026-12-15", Symbol: "002236", Name: "大华股份", Side: "BUY", Qty: 100, Fee: 6, Strategy: "swing"},
+		Trade{ID: id + 1, TS: "2026-12-16", Symbol: "002236", Name: "大华股份", Side: "SELL", Qty: 100, Fee: 3, Pnl: pnlPtr(-1), Strategy: "swing"},
+	)
+	cooled := StrategyMapAsOf(trades, s, "2026-12-16")["swing"]
+	if cooled.Streak != 3 || cooled.Status != "cooloff" || !cooled.Cooled() {
+		t.Fatalf("纯手续费亏损不应清除策略冷却: %+v", cooled)
+	}
+	trades = append(trades,
+		Trade{ID: id + 2, TS: "2026-12-17", Symbol: "002236", Name: "大华股份", Side: "BUY", Qty: 100, Strategy: "swing"},
+		Trade{ID: id + 3, TS: "2026-12-18", Symbol: "002236", Name: "大华股份", Side: "SELL", Qty: 100, Pnl: pnlPtr(5), Strategy: "swing"},
+	)
+	normal := StrategyMapAsOf(trades, s, "2026-12-18")["swing"]
+	if normal.Streak != 0 || normal.Status != "normal" {
+		t.Fatalf("真正盈利平仓后应恢复策略正常状态: %+v", normal)
+	}
 }
 
 func twoDigit(n int) string {

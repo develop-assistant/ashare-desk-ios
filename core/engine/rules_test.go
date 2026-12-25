@@ -220,6 +220,16 @@ func TestSettleDividendTax(t *testing.T) {
 
 func TestBoardAllowedChiNextAndSTAR(t *testing.T) {
 	s := DefaultSettings()
+	if s.AllowChiNext || s.AllowSTAR {
+		t.Fatalf("默认应关闭创业板/科创板权限: chinext=%v star=%v", s.AllowChiNext, s.AllowSTAR)
+	}
+	if ok, _ := BoardAllowed("300750", "宁德时代", s); ok {
+		t.Fatal("默认设置下 300 股票应被拦截")
+	}
+	if ok, _ := BoardAllowed("688981", "中芯国际", s); ok {
+		t.Fatal("默认设置下 688 股票应被拦截")
+	}
+
 	s.AllowChiNext = false
 	s.AllowSTAR = false
 
@@ -229,16 +239,46 @@ func TestBoardAllowedChiNextAndSTAR(t *testing.T) {
 	if ok, _ := BoardAllowed("518880", "黄金ETF", s); !ok {
 		t.Fatal("普通黄金 ETF 应允许")
 	}
+	if ok, _ := BoardAllowed("512480", "半导体ETF", s); !ok {
+		t.Fatal("上交所行业 ETF 不应被误判为科创板主题")
+	}
 	if ok, _ := BoardAllowed("300750", "宁德时代", s); ok {
 		t.Fatal("关闭创业板后 300 股票应被拦截")
 	}
 	if ok, _ := BoardAllowed("159915", "创业板ETF", s); ok {
 		t.Fatal("关闭创业板后创业板 ETF 应被拦截")
 	}
+	if ok, _ := BoardAllowed("159915", "159915", s); ok {
+		t.Fatal("关闭创业板后无名称的 159915 也应被拦截")
+	}
 	if ok, _ := BoardAllowed("688981", "中芯国际", s); ok {
 		t.Fatal("关闭科创板后 688 股票应被拦截")
 	}
 	if ok, _ := BoardAllowed("588000", "科创50ETF", s); ok {
 		t.Fatal("关闭科创板后 588 ETF 应被拦截")
+	}
+}
+
+func TestCrossBorderEquityFundClassification(t *testing.T) {
+	cases := []struct {
+		symbol string
+		name   string
+		want   bool
+	}{
+		{"513100", "纳指ETF", true},
+		{"513500", "标普500ETF", true},
+		{"159920", "恒生ETF", true},
+		{"513050", "中概互联ETF", true},
+		{"518880", "黄金ETF", false},
+		{"511010", "国债ETF", false},
+		{"159985", "豆粕ETF", false},
+		{"510880", "红利ETF", false},
+		{"512480", "半导体ETF", false},
+		{"600036", "招商银行", false},
+	}
+	for _, c := range cases {
+		if got := isCrossBorderEquityFund(c.symbol, c.name); got != c.want {
+			t.Errorf("%s(%s) 跨境权益分类=%v want %v", c.name, c.symbol, got, c.want)
+		}
 	}
 }

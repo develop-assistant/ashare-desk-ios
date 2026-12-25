@@ -30,6 +30,9 @@ func LossStreak(trades []Trade) int {
 	outcomes := RoundTripOutcomes(trades)
 	streak := 0
 	for i := len(outcomes) - 1; i >= 0; i-- {
+		if outcomes[i].IsFeeOnlyLoss() {
+			continue
+		}
 		if outcomes[i].IsDirectionalLoss() {
 			streak++
 		} else {
@@ -233,10 +236,13 @@ func Decide(args DecideArgs) DecideResult {
 				eventNotes = append(eventNotes, fmt.Sprintf("%s(%s) 事件提示：%s，自行确认影响", name, symbol, eventItems[0].Title))
 			}
 			var sig *Signal
+			offshoreEquity := isIndependentETF && isCrossBorderEquityFund(symbol, name)
 			if sleeve == SleeveETF {
 				etfMarket := market
-				if isIndependentETF && (!allow || market.Trend == "downtrend" || market.PanicOnly) {
+				if isIndependentETF && !(offshoreEquity && external.BlockProTrend) &&
+					(!allow || market.Trend == "downtrend" || market.PanicOnly) {
 					// 黄金/国债/跨境等 T+0 ETF 与沪深300相关性低，大盘走熊时独立评估其自身趋势。
+					// 跨境权益 ETF 在外盘剧烈走弱时仍受下方 BlockProTrend 约束。
 					etfMarket = MarketState{Trend: "sideways", Scale: 0.7, AllowNew: true}
 				}
 				sig = BestETFSignal(frame, symbol, name, sector, etfMarket, settings)
@@ -255,10 +261,13 @@ func Decide(args DecideArgs) DecideResult {
 					blocked = append(blocked, fmt.Sprintf("%s(%s) 指数只放开情绪修复和 ETF 再平衡", name, symbol))
 					continue
 				}
-				if external.BlockProTrend && (sig.Strategy == "trend" || sig.Strategy == "swing" || sig.Strategy == "range" || sig.Strategy == "etf_trend") {
-					blocked = append(blocked, fmt.Sprintf("%s(%s) 外盘走弱，放弃%s", name, symbol, sig.Stage))
-					continue
-				}
+			}
+			// 外盘剧烈走弱不只封杀个股，也封杀跨境权益 ETF 的趋势顺势单；
+			// 黄金/债券/商品等防守型 T+0 ETF 仍可独立评估。
+			if (!isIndependentETF || offshoreEquity) && external.BlockProTrend &&
+				(sig.Strategy == "trend" || sig.Strategy == "swing" || sig.Strategy == "range" || sig.Strategy == "etf_trend") {
+				blocked = append(blocked, fmt.Sprintf("%s(%s) 外盘走弱，放弃%s", name, symbol, sig.Stage))
+				continue
 			}
 			if veto := HeadlineVeto(headlines[symbol]); veto != "" {
 				blocked = append(blocked, fmt.Sprintf("%s(%s) 出现「%s」，这只票放弃", name, symbol, veto))
@@ -271,6 +280,7 @@ func Decide(args DecideArgs) DecideResult {
 		}
 	}
 	entries := []Order{}
+	independentOnly := false
 	if len(signals) > 0 && (allow || hasIndependentETFSignal) {
 		selectMarket := market
 		if !allow && hasIndependentETFSignal {
@@ -288,6 +298,7 @@ func Decide(args DecideArgs) DecideResult {
 		if !allow && len(entries) > 0 {
 			allow = true
 			scale = selectMarket.Scale
+			independentOnly = true
 			notes = append(notes, "沪深300偏弱停开个股，仅放开黄金/债券/跨境等独立 T+0 ETF 袖套。")
 		}
 	}
@@ -323,9 +334,13 @@ func Decide(args DecideArgs) DecideResult {
 			}
 		}
 	}
+	marketText := market.Reason
+	if independentOnly {
+		marketText = "沪深300偏弱，停开个股；仅放开独立 T+0 ETF 袖套"
+	}
 	plan := Plan{
 		AsOf: asof, GeneratedAt: Now().Format("2006-01-02 15:04"),
-		MarketText: market.Reason + " " + external.Note,
+		MarketText: marketText + " " + external.Note,
 		AllowNew:   allow, RiskScale: round2(workingScale), Equity: round2(equity),
 		Cash: round2(account.Cash), Drawdown: round4(drawdown), Exits: exits,
 		Entries: entries, Blocked: blocked, Notes: notes, Portfolio: riskBook,

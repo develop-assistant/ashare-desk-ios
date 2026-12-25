@@ -111,14 +111,63 @@ func SleeveOf(symbol, name string) string {
 	return SleeveStock
 }
 
+// 常见创业板 ETF 代码。部分场景（自定义代码筛选、自选只填代码）没有名称，
+// 不能只靠名称里的“创业板”判断权限。
+var chinextETFSymbols = map[string]bool{
+	"159915": true, // 创业板ETF
+	"159948": true, // 创业板ETF南方
+	"159949": true, // 创业板50ETF
+	"159952": true, // 创业板ETF广发
+	"159957": true, // 创业板ETF华夏
+	"159958": true, // 创业板ETF工银
+	"159964": true, // 创业板ETF平安
+	"159971": true, // 创业板ETF富国
+	"159977": true, // 创业板ETF天弘
+}
+
+// isCrossBorderEquityFund 判断是否跨境权益类 ETF（纳指/标普/恒生/中概等）。
+// 黄金、债券、商品等防守型 T+0 基金不算；它们在外盘暴跌时仍可独立评估。
+func isCrossBorderEquityFund(symbol, name string) bool {
+	symbol = strings.TrimSpace(symbol)
+	if !IsFundSymbol(symbol) {
+		return false
+	}
+	n := strings.ToUpper(strings.TrimSpace(name))
+	for _, kw := range []string{
+		"债", "国债", "政金", "信用", "短融", "货币", "现金",
+		"黄金", "白银", "原油", "商品", "豆粕",
+	} {
+		if strings.Contains(n, strings.ToUpper(kw)) {
+			return false
+		}
+	}
+	if strings.HasPrefix(symbol, "518") || strings.HasPrefix(symbol, "511") {
+		return false
+	}
+	if strings.HasPrefix(symbol, "513") {
+		return true
+	}
+	for _, kw := range []string{
+		"跨境", "港股", "恒生", "H股", "纳斯达克", "纳指", "标普", "道琼斯",
+		"日经", "德国", "法国", "东南亚", "中概", "海外", "QDII",
+		"美国", "日本", "欧洲", "亚太",
+	} {
+		if strings.Contains(n, strings.ToUpper(kw)) {
+			return true
+		}
+	}
+	return false
+}
+
 // BoardAllowed 检查账户是否开通该标的所属板块的交易权限。
 func BoardAllowed(symbol, name string, s Settings) (bool, string) {
 	inst := InstrumentFor(symbol, name)
+	symbol = strings.TrimSpace(symbol)
 	if !s.AllowChiNext {
 		if inst.Board == BoardChiNext {
 			return false, "账户未开通创业板权限"
 		}
-		if inst.IsFund && strings.Contains(name, "创业板") {
+		if inst.IsFund && (strings.Contains(name, "创业板") || chinextETFSymbols[symbol]) {
 			return false, "账户未开通创业板相关 ETF 权限"
 		}
 	}
@@ -126,7 +175,7 @@ func BoardAllowed(symbol, name string, s Settings) (bool, string) {
 		if inst.Board == BoardSTAR {
 			return false, "账户未开通科创板权限"
 		}
-		if inst.IsFund && (strings.HasPrefix(strings.TrimSpace(symbol), "588") || strings.Contains(name, "科创")) {
+		if inst.IsFund && (strings.HasPrefix(symbol, "588") || strings.Contains(name, "科创")) {
 			return false, "账户未开通科创板相关 ETF 权限"
 		}
 	}

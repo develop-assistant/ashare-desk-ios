@@ -19,16 +19,19 @@ type RoundTrip struct {
 	TradeIDs  []int   `json:"trade_ids"`
 }
 
+// IsFeeOnlyLoss 判断是否是纯手续费/税费造成的净亏（扣费前保本或微盈）。
+// 这类回合视为中性：不增加连亏，也不清除已有连亏或观察期。
+func (rt RoundTrip) IsFeeOnlyLoss() bool {
+	return rt.Pnl < 0 && rt.Fees > 0 && rt.Pnl+rt.Fees >= 0
+}
+
 // IsDirectionalLoss 判断该回合是否为方向性亏损。
 // 仅因买卖手续费/印花税导致净亏（扣费前保本或微赚）的平仓，不计入连亏熔断。
 func (rt RoundTrip) IsDirectionalLoss() bool {
 	if rt.Pnl >= 0 {
 		return false
 	}
-	if rt.Fees > 0 && rt.Pnl+rt.Fees >= 0 {
-		return false
-	}
-	return true
+	return !rt.IsFeeOnlyLoss()
 }
 
 func roundTripStrategy(v string) string {
@@ -117,6 +120,9 @@ func roundTripStrategyStreaks(outcomes []RoundTrip) map[string]strategyStreakInf
 		key := rt.Strategy
 		if key == "" {
 			key = "manual"
+		}
+		if rt.IsFeeOnlyLoss() {
+			continue
 		}
 		if rt.IsDirectionalLoss() {
 			info := streaks[key]
