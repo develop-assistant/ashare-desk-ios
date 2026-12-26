@@ -717,6 +717,9 @@ struct IntradayAlert: Codable, Identifiable {
     var symbol: String
     var name: String
     var message: String
+    var t0: Bool?
+    var sellableToday: Bool?
+    var riskClass: String?
     var id: String { "\(kind)-\(symbol)" }
 }
 

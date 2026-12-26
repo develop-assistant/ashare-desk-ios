@@ -282,3 +282,47 @@ func TestCrossBorderEquityFundClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestETFRiskClassSeparateFromT0(t *testing.T) {
+	cases := []struct {
+		symbol string
+		name   string
+		t0     bool
+		risk   ETFRiskClass
+	}{
+		{"518880", "黄金ETF", true, ETFRiskDefensive},
+		{"511010", "国债ETF", true, ETFRiskDefensive},
+		{"159985", "豆粕ETF", true, ETFRiskDefensive},
+		{"159985", "159985", true, ETFRiskDefensive},
+		{"159980", "有色期货ETF", true, ETFRiskDefensive},
+		{"159980", "159980", true, ETFRiskDefensive},
+		{"513100", "纳指ETF", true, ETFRiskCrossBorderEquity},
+		{"513500", "标普500ETF", true, ETFRiskCrossBorderEquity},
+		{"159920", "恒生ETF", true, ETFRiskCrossBorderEquity},
+		{"159920", "159920", true, ETFRiskCrossBorderEquity},
+		{"513050", "中概互联ETF", true, ETFRiskCrossBorderEquity},
+		{"510300", "沪深300ETF", false, ETFRiskDomesticEquity},
+		{"510880", "红利ETF", false, ETFRiskDomesticEquity},
+		{"512480", "半导体ETF", false, ETFRiskDomesticEquity},
+		{"512400", "有色金属ETF", false, ETFRiskDomesticEquity}, // 股票型有色 ETF 是 T+1，不能按“有色”误判成 T+0
+		{"512400", "有色金属", false, ETFRiskDomesticEquity},
+		{"159881", "有色60ETF", false, ETFRiskDomesticEquity},
+		{"159915", "创业板ETF", false, ETFRiskDomesticEquity},
+		{"159999", "159999", false, ETFRiskDomesticEquity}, // 无法确认时按国内权益保守处理
+		{"600036", "招商银行", false, ETFRiskNone},
+	}
+	for _, c := range cases {
+		inst := InstrumentFor(c.symbol, c.name)
+		if inst.T0 != c.t0 || inst.RiskClass != c.risk {
+			t.Errorf("%s(%s) t0=%v risk=%q，想要 t0=%v risk=%q",
+				c.name, c.symbol, inst.T0, inst.RiskClass, c.t0, c.risk)
+		}
+		if c.risk == ETFRiskDefensive || c.risk == ETFRiskCrossBorderEquity {
+			if !c.risk.Independent() {
+				t.Errorf("%s(%s) 应可独立于沪深300评估", c.name, c.symbol)
+			}
+		} else if c.risk.Independent() {
+			t.Errorf("%s(%s) 不应独立于沪深300评估", c.name, c.symbol)
+		}
+	}
+}

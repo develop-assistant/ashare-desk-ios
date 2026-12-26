@@ -15,14 +15,14 @@ struct IntradayView: View {
                         alerts(result)
                         quotes(result)
                         SectionCard(title: "说明") {
-                            Text("盘中风控只提醒，不自动下单。止损按收盘价确认、次日开盘执行；要触线即走，请在券商挂条件单。同样的告警每天只发一次。")
+                            Text("盘中风控只提醒，不自动下单。T+0 标的当日可手动处理，T+1 当天买入不可卖；止损仍按收盘价确认、次日开盘执行，要触线即走请在券商挂条件单。同样的告警每天只发一次。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     } else {
                         EmptyHint(icon: "shield.lefthalf.filled",
                                   title: "盘中风控",
-                                  message: "检查持仓止损、目标、跌停卖不出，以及待成交买单的开盘偏离和涨停追买风险。")
+                                  message: "检查持仓止损、目标、跌停卖不出、T+0 利润回吐提醒，以及待成交买单的开盘偏离和涨停追买风险。")
                     }
                 }
                 .padding(16)
@@ -97,10 +97,17 @@ struct IntradayView: View {
             SectionCard(title: "告警", subtitle: "\(items.count) 条") {
                 ForEach(items) { alert in
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack {
+                        HStack(spacing: 6) {
                             Pill(text: alertKind(alert.kind), color: alertColor(alert.kind))
+                            if let riskClass = alert.riskClass, !riskClass.isEmpty {
+                                Pill(text: alert.t0 == true ? "T+0" : "T+1", color: alert.t0 == true ? Theme.accent : .secondary)
+                            }
                             Text("\(alert.name) \(alert.symbol)")
                                 .font(.caption.weight(.medium))
+                            Spacer(minLength: 0)
+                            if alert.sellableToday == true {
+                                Pill(text: "当日可卖", color: Theme.up)
+                            }
                         }
                         Text(alert.message).font(.caption).foregroundStyle(.secondary)
                     }
@@ -145,6 +152,7 @@ struct IntradayView: View {
         case "buy_limit_up": return "涨停不追"
         case "sell_limit_down": return "跌停排队"
         case "sell_stop": return "卖单止损"
+        case "t0_profit_trail": return "利润保护"
         default: return kind
         }
     }
@@ -153,7 +161,7 @@ struct IntradayView: View {
         switch kind {
         case "stop", "limit_down_stop", "sell_stop": return Theme.down
         case "target": return Theme.up
-        case "near_stop", "buy_gap", "buy_limit_up", "sell_limit_down": return Theme.gold
+        case "near_stop", "buy_gap", "buy_limit_up", "sell_limit_down", "t0_profit_trail": return Theme.gold
         default: return Theme.accent
         }
     }

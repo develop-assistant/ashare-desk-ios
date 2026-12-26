@@ -190,8 +190,10 @@ func Decide(args DecideArgs) DecideResult {
 				name, sector = meta.Name, meta.Sector
 			}
 			sleeve := SleeveOf(symbol, name)
-			isIndependentETF := sleeve == SleeveETF && InstrumentFor(symbol, name).T0
-			if !allow && !isIndependentETF {
+			inst := InstrumentFor(symbol, name)
+			independentETF := sleeve == SleeveETF && inst.RiskClass.Independent()
+			offshoreEquity := sleeve == SleeveETF && inst.RiskClass == ETFRiskCrossBorderEquity
+			if !allow && !independentETF {
 				continue
 			}
 			if allowed, reason := BoardAllowed(symbol, name, settings); !allowed {
@@ -236,13 +238,12 @@ func Decide(args DecideArgs) DecideResult {
 				eventNotes = append(eventNotes, fmt.Sprintf("%s(%s) 事件提示：%s，自行确认影响", name, symbol, eventItems[0].Title))
 			}
 			var sig *Signal
-			offshoreEquity := isIndependentETF && isCrossBorderEquityFund(symbol, name)
 			if sleeve == SleeveETF {
 				etfMarket := market
-				if isIndependentETF && !(offshoreEquity && external.BlockProTrend) &&
+				if independentETF && !(offshoreEquity && external.BlockProTrend) &&
 					(!allow || market.Trend == "downtrend" || market.PanicOnly) {
-					// 黄金/国债/跨境等 T+0 ETF 与沪深300相关性低，大盘走熊时独立评估其自身趋势。
-					// 跨境权益 ETF 在外盘剧烈走弱时仍受下方 BlockProTrend 约束。
+					// 防守型 T+0 与跨境权益 ETF 不直接套用沪深300趋势，按自身趋势独立评估；
+					// 跨境权益仍受外盘 BlockProTrend 约束，国内权益 ETF 继续跟随A股大盘。
 					etfMarket = MarketState{Trend: "sideways", Scale: 0.7, AllowNew: true}
 				}
 				sig = BestETFSignal(frame, symbol, name, sector, etfMarket, settings)
@@ -252,7 +253,7 @@ func Decide(args DecideArgs) DecideResult {
 			if sig == nil {
 				continue
 			}
-			if !isIndependentETF {
+			if !independentETF {
 				if market.Trend == "downtrend" && (sig.Strategy == "trend" || sig.Strategy == "etf_trend") {
 					blocked = append(blocked, fmt.Sprintf("%s(%s) 指数空头，不做趋势突破", name, symbol))
 					continue
@@ -264,7 +265,7 @@ func Decide(args DecideArgs) DecideResult {
 			}
 			// 外盘剧烈走弱不只封杀个股，也封杀跨境权益 ETF 的趋势顺势单；
 			// 黄金/债券/商品等防守型 T+0 ETF 仍可独立评估。
-			if (!isIndependentETF || offshoreEquity) && external.BlockProTrend &&
+			if (!independentETF || offshoreEquity) && external.BlockProTrend &&
 				(sig.Strategy == "trend" || sig.Strategy == "swing" || sig.Strategy == "range" || sig.Strategy == "etf_trend") {
 				blocked = append(blocked, fmt.Sprintf("%s(%s) 外盘走弱，放弃%s", name, symbol, sig.Stage))
 				continue
@@ -273,7 +274,7 @@ func Decide(args DecideArgs) DecideResult {
 				blocked = append(blocked, fmt.Sprintf("%s(%s) 出现「%s」，这只票放弃", name, symbol, veto))
 				continue
 			}
-			if isIndependentETF {
+			if independentETF {
 				hasIndependentETFSignal = true
 			}
 			signals = append(signals, *sig)

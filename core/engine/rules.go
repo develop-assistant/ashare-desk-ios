@@ -17,6 +17,24 @@ const (
 	BoardFund    Board = "fund"
 )
 
+// ETFRiskClass 是场内基金在风险层面的分类，与 T+0/T+1 交易制度分开：
+// 防守型 T+0、跨境权益 T+0 可独立于沪深300评估；国内权益基金仍跟随A股大盘。
+// 无法确认的基金按国内权益处理，不因 T+0 或名称缺失就误当成独立袖套。
+type ETFRiskClass string
+
+const (
+	ETFRiskNone              ETFRiskClass = ""
+	ETFRiskDefensive         ETFRiskClass = "defensive_t0"
+	ETFRiskCrossBorderEquity ETFRiskClass = "cross_border_equity"
+	ETFRiskDomesticEquity    ETFRiskClass = "domestic_equity"
+)
+
+// Independent 表示该基金是否应独立于沪深300趋势评估。
+// 跨境权益仍受外盘 BlockProTrend 封杀，不能因为独立于沪深300就忽略海外风险。
+func (c ETFRiskClass) Independent() bool {
+	return c == ETFRiskDefensive || c == ETFRiskCrossBorderEquity
+}
+
 // Instrument 一只标的的交易规则快照。
 //
 // 这里只做“由代码和名称推导出来的确定性规则”，不猜测公告、不接入券商。
@@ -26,6 +44,7 @@ type Instrument struct {
 	IsFund       bool
 	IsST         bool
 	T0           bool
+	RiskClass    ETFRiskClass
 	StampFree    bool
 	TransferFree bool
 	Lot          int
@@ -51,6 +70,7 @@ func InstrumentFor(symbol, name string) Instrument {
 		inst.StampFree = true
 		inst.TransferFree = true
 		inst.T0 = isT0Fund(symbol, name)
+		inst.RiskClass = etfRiskClassFor(symbol, name)
 		inst.LimitRate = 0.10
 		return inst
 	}
@@ -125,28 +145,52 @@ var chinextETFSymbols = map[string]bool{
 	"159977": true, // 创业板ETF天弘
 }
 
+// 常见非前缀可识别的 T+0 基金，避免自定义代码只有代码没有名称时误按 T+1。
+var knownT0Funds = map[string]bool{
+	"159920": true, // 恒生ETF
+	"159980": true, // 有色期货ETF（商品期货，不是股票型有色ETF）
+	"159985": true, // 豆粕ETF
+}
+
+var knownETFRiskClasses = map[string]ETFRiskClass{
+	"159920": ETFRiskCrossBorderEquity,
+	"159980": ETFRiskDefensive,
+	"159985": ETFRiskDefensive,
+}
+
+// 防守型基金关键词：债券、货币、黄金、商品等。它们与A股权益相关性低。
+var defensiveFundKeywords = []string{
+	"债", "国债", "政金", "信用", "短融", "货币", "现金",
+	"黄金", "白银", "原油", "商品", "有色期货", "豆粕",
+}
+
+// isDefensiveFund 判断是否防守型基金（债券/货币/黄金/商品等）。
+// 代码前缀优先：518 黄金、511 债券/货币；名称关键词作为补充。
+func isDefensiveFund(symbol, name string) bool {
+	s := strings.TrimSpace(symbol)
+	if strings.HasPrefix(s, "518") || strings.HasPrefix(s, "511") {
+		return true
+	}
+	n := strings.ToUpper(strings.TrimSpace(name))
+	for _, kw := range defensiveFundKeywords {
+		if strings.Contains(n, strings.ToUpper(kw)) {
+			return true
+		}
+	}
+	return false
+}
+
 // isCrossBorderEquityFund 判断是否跨境权益类 ETF（纳指/标普/恒生/中概等）。
 // 黄金、债券、商品等防守型 T+0 基金不算；它们在外盘暴跌时仍可独立评估。
 func isCrossBorderEquityFund(symbol, name string) bool {
 	symbol = strings.TrimSpace(symbol)
-	if !IsFundSymbol(symbol) {
-		return false
-	}
-	n := strings.ToUpper(strings.TrimSpace(name))
-	for _, kw := range []string{
-		"债", "国债", "政金", "信用", "短融", "货币", "现金",
-		"黄金", "白银", "原油", "商品", "豆粕",
-	} {
-		if strings.Contains(n, strings.ToUpper(kw)) {
-			return false
-		}
-	}
-	if strings.HasPrefix(symbol, "518") || strings.HasPrefix(symbol, "511") {
+	if !IsFundSymbol(symbol) || isDefensiveFund(symbol, name) {
 		return false
 	}
 	if strings.HasPrefix(symbol, "513") {
 		return true
 	}
+	n := strings.ToUpper(strings.TrimSpace(name))
 	for _, kw := range []string{
 		"跨境", "港股", "恒生", "H股", "纳斯达克", "纳指", "标普", "道琼斯",
 		"日经", "德国", "法国", "东南亚", "中概", "海外", "QDII",
@@ -157,6 +201,24 @@ func isCrossBorderEquityFund(symbol, name string) bool {
 		}
 	}
 	return false
+}
+
+// etfRiskClassFor 给出 ETF 的风险分类。交易制度 T+0/T+1 由 isT0Fund 单独决定，
+// 两者不互相替代：跨境权益 ETF 可以 T+0，但仍是权益风险；防守型 T+0 才与A股低相关。
+func etfRiskClassFor(symbol, name string) ETFRiskClass {
+	if !IsFundSymbol(symbol) {
+		return ETFRiskNone
+	}
+	if cls, ok := knownETFRiskClasses[strings.TrimSpace(symbol)]; ok {
+		return cls
+	}
+	if isCrossBorderEquityFund(symbol, name) {
+		return ETFRiskCrossBorderEquity
+	}
+	if isDefensiveFund(symbol, name) {
+		return ETFRiskDefensive
+	}
+	return ETFRiskDomesticEquity
 }
 
 // BoardAllowed 检查账户是否开通该标的所属板块的交易权限。
@@ -193,6 +255,9 @@ func IsSTName(name string) bool {
 // 这里用代码前缀和名称关键词判断，宁可不放行，也不把 T+1 误判成 T+0。
 func isT0Fund(symbol, name string) bool {
 	s := strings.TrimSpace(symbol)
+	if knownT0Funds[s] {
+		return true
+	}
 	switch {
 	case strings.HasPrefix(s, "513"), // 跨境 ETF
 		strings.HasPrefix(s, "511"), // 债券/货币 ETF
@@ -202,7 +267,7 @@ func isT0Fund(symbol, name string) bool {
 	n := strings.ToUpper(strings.TrimSpace(name))
 	keywords := []string{
 		"债", "国债", "政金", "信用", "短融", "货币", "现金",
-		"黄金", "白银", "原油", "商品", "有色", "豆粕",
+		"黄金", "白银", "原油", "商品", "有色期货", "豆粕",
 		"跨境", "港股", "恒生", "H股", "纳斯达克", "纳指", "标普", "道琼斯",
 		"日经", "德国", "法国", "东南亚", "中概", "海外", "QDII",
 		"美国", "日本", "欧洲", "亚太",

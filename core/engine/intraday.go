@@ -8,10 +8,34 @@ import (
 
 // Alert 一条盘中风控提醒。只提醒，不自动下单、不改账本。
 type Alert struct {
-	Kind    string `json:"kind"`
-	Symbol  string `json:"symbol"`
-	Name    string `json:"name"`
-	Message string `json:"message"`
+	Kind          string       `json:"kind"`
+	Symbol        string       `json:"symbol"`
+	Name          string       `json:"name"`
+	Message       string       `json:"message"`
+	T0            bool         `json:"t0"`
+	SellableToday bool         `json:"sellable_today"`
+	RiskClass     ETFRiskClass `json:"risk_class,omitempty"`
+}
+
+func newAlert(kind, symbol, name, message string, sellableToday bool) Alert {
+	inst := InstrumentFor(symbol, name)
+	return Alert{
+		Kind: kind, Symbol: symbol, Name: name, Message: message,
+		T0: inst.T0, SellableToday: sellableToday, RiskClass: inst.RiskClass,
+	}
+}
+
+func sellHint(t0, sellableToday bool) string {
+	switch {
+	case t0 && sellableToday:
+		return "T+0 可当日手动卖出或用券商条件单；系统仍按收盘确认。"
+	case t0:
+		return "T+0 标的，当前不可当日卖出。"
+	case !sellableToday:
+		return "今日买入 T+1 不可卖，按收盘确认、下一交易日处理。"
+	default:
+		return "本系统按收盘价确认、次日开盘卖出。"
+	}
 }
 
 // Key 同一标的同一类提醒的去重键。
@@ -58,13 +82,20 @@ func quoteFromFrame(f *Frame, name string) (Quote, bool) {
 }
 
 // CheckPositionAlerts 持仓止损、目标与跌停卖不出提醒。
+// 默认用当前交易日判断 T+1 是否可卖；需要指定日期时用 checkPositionAlerts。
 func CheckPositionAlerts(positions []Position, quotes map[string]Quote) []Alert {
+	return checkPositionAlerts(positions, quotes, DateText(Now()))
+}
+
+func checkPositionAlerts(positions []Position, quotes map[string]Quote, today string) []Alert {
 	alerts := []Alert{}
 	for _, pos := range positions {
 		quote, ok := quotes[pos.Symbol]
 		if !ok || quote.Price <= 0 {
 			continue
 		}
+		inst := InstrumentFor(pos.Symbol, pos.Name)
+		sellable := CanSellOn(pos, today)
 		rate := LimitRate(pos.Symbol, pos.Name)
 		limitDown := 0.0
 		if quote.PrevClose > 0 {
@@ -72,17 +103,13 @@ func CheckPositionAlerts(positions []Position, quotes map[string]Quote) []Alert 
 		}
 		if pos.Stop > 0 && quote.Price <= pos.Stop {
 			if limitDown > 0 && quote.Price <= limitDown*1.001 {
-				alerts = append(alerts, Alert{
-					Kind: "limit_down_stop", Symbol: pos.Symbol, Name: pos.Name,
-					Message: fmt.Sprintf("%s(%s) 已跌破止损 %.2f，现价 %.2f，且接近跌停，可能卖不出；不要撤止损，继续排队。",
-						pos.Name, pos.Symbol, pos.Stop, quote.Price),
-				})
+				alerts = append(alerts, newAlert("limit_down_stop", pos.Symbol, pos.Name,
+					fmt.Sprintf("%s(%s) 已跌破止损 %.2f，现价 %.2f，且接近跌停，可能卖不出；%s不要撤止损，继续排队。",
+						pos.Name, pos.Symbol, pos.Stop, quote.Price, sellHint(inst.T0, sellable)), sellable))
 			} else {
-				alerts = append(alerts, Alert{
-					Kind: "stop", Symbol: pos.Symbol, Name: pos.Name,
-					Message: fmt.Sprintf("%s(%s) 触及止损 %.2f，现价 %.2f。本系统按收盘价确认、次日开盘卖出；要触线即走，请用券商条件单或手动执行，不补仓、不放大止损。",
-						pos.Name, pos.Symbol, pos.Stop, quote.Price),
-				})
+				alerts = append(alerts, newAlert("stop", pos.Symbol, pos.Name,
+					fmt.Sprintf("%s(%s) 触及止损 %.2f，现价 %.2f。%s不要补仓、不放大止损。",
+						pos.Name, pos.Symbol, pos.Stop, quote.Price, sellHint(inst.T0, sellable)), sellable))
 			}
 			continue
 		}
@@ -91,22 +118,51 @@ func CheckPositionAlerts(positions []Position, quotes map[string]Quote) []Alert 
 			if pos.HalfTaken {
 				suffix = "剩余仓位"
 			}
-			alerts = append(alerts, Alert{
-				Kind: "target", Symbol: pos.Symbol, Name: pos.Name,
-				Message: fmt.Sprintf("%s(%s) 达到目标 %.2f，现价 %.2f。按计划处理%s，不追高。",
-					pos.Name, pos.Symbol, pos.Target, quote.Price, suffix),
-			})
+			msg := fmt.Sprintf("%s(%s) 达到目标 %.2f，现价 %.2f。按计划处理%s，不追高。",
+				pos.Name, pos.Symbol, pos.Target, quote.Price, suffix)
+			if inst.T0 && sellable {
+				msg += "T+0 当日可手动减仓/止盈；系统计划仍按收盘确认。"
+			} else if !sellable {
+				msg += sellHint(inst.T0, sellable)
+			}
+			alerts = append(alerts, newAlert("target", pos.Symbol, pos.Name, msg, sellable))
 			continue
 		}
 		if pos.Stop > 0 && quote.Price <= pos.Stop*1.01 {
-			alerts = append(alerts, Alert{
-				Kind: "near_stop", Symbol: pos.Symbol, Name: pos.Name,
-				Message: fmt.Sprintf("%s(%s) 距止损 %.2f 不足 1%%，现价 %.2f。提前准备，可先挂好券商条件单，不要等破位再慌。",
-					pos.Name, pos.Symbol, pos.Stop, quote.Price),
-			})
+			msg := fmt.Sprintf("%s(%s) 距止损 %.2f 不足 1%%，现价 %.2f。提前准备，可先挂好券商条件单，不要等破位再慌。",
+				pos.Name, pos.Symbol, pos.Stop, quote.Price)
+			if inst.T0 || !sellable {
+				msg += sellHint(inst.T0, sellable)
+			}
+			alerts = append(alerts, newAlert("near_stop", pos.Symbol, pos.Name, msg, sellable))
+			continue
+		}
+		if alert, ok := t0ProfitTrailAlert(pos, quote, inst, sellable); ok {
+			alerts = append(alerts, alert)
 		}
 	}
 	return alerts
+}
+
+// t0ProfitTrailAlert 对 T+0 ETF 发出盘中利润保护提醒：
+// 盘中最高价相对成本曾浮盈至少 1%，现价从日内高点回吐一半以上，且尚未触及止损。
+// 只提醒上移止损/保护利润，不自动卖出，也不替代收盘确认规则。
+func t0ProfitTrailAlert(pos Position, quote Quote, inst Instrument, sellable bool) (Alert, bool) {
+	if !inst.T0 || inst.RiskClass == ETFRiskNone || !sellable || quote.High <= 0 || pos.EntryPrice <= 0 || pos.Stop <= 0 {
+		return Alert{}, false
+	}
+	profitHigh := quote.High - pos.EntryPrice
+	giveback := quote.High - quote.Price
+	if profitHigh < pos.EntryPrice*0.01 || giveback < profitHigh*0.5 {
+		return Alert{}, false
+	}
+	label := ""
+	if pos.HalfTaken {
+		label = "剩余仓位"
+	}
+	msg := fmt.Sprintf("%s(%s) %sT+0 盘中最高 %.2f，较成本 %.2f 曾浮盈 %.1f%%，现价 %.2f 已回吐超过一半涨幅，仍高于止损 %.2f。可考虑上移止损或保护利润；系统只提醒，不自动卖出。",
+		pos.Name, pos.Symbol, label, quote.High, pos.EntryPrice, profitHigh/pos.EntryPrice*100, quote.Price, pos.Stop)
+	return newAlert("t0_profit_trail", pos.Symbol, pos.Name, msg, sellable), true
 }
 
 // CheckPendingAlerts 待成交挂单的开盘偏离、涨跌停与止损提醒。
@@ -129,30 +185,22 @@ func CheckPendingAlerts(pending []PendingOrder, quotes map[string]Quote, s Setti
 			ref := order.RefPrice
 			if ref > 0 && absFloat(openPrice/ref-1) > s.MaxGap {
 				high, low := ref*(1+s.MaxGap), ref*(1-s.MaxGap)
-				alerts = append(alerts, Alert{
-					Kind: "buy_gap", Symbol: order.Symbol, Name: order.Name,
-					Message: fmt.Sprintf("%s(%s) 开盘 %.2f 偏离参考价 %.2f 超过 %.1f%%（区间 %.2f-%.2f）。按纪律放弃这笔买入。",
-						order.Name, order.Symbol, openPrice, ref, s.MaxGap*100, low, high),
-				})
+				alerts = append(alerts, newAlert("buy_gap", order.Symbol, order.Name,
+					fmt.Sprintf("%s(%s) 开盘 %.2f 偏离参考价 %.2f 超过 %.1f%%（区间 %.2f-%.2f）。按纪律放弃这笔买入。",
+						order.Name, order.Symbol, openPrice, ref, s.MaxGap*100, low, high), false))
 			} else if quote.PrevClose > 0 && openPrice >= quote.PrevClose*(1+rate)*0.999 {
-				alerts = append(alerts, Alert{
-					Kind: "buy_limit_up", Symbol: order.Symbol, Name: order.Name,
-					Message: fmt.Sprintf("%s(%s) 开盘接近涨停，按纪律放弃追买。", order.Name, order.Symbol),
-				})
+				alerts = append(alerts, newAlert("buy_limit_up", order.Symbol, order.Name,
+					fmt.Sprintf("%s(%s) 开盘接近涨停，按纪律放弃追买。", order.Name, order.Symbol), false))
 			}
 			continue
 		}
 		if quote.PrevClose > 0 && openPrice <= quote.PrevClose*(1-rate)*1.001 {
-			alerts = append(alerts, Alert{
-				Kind: "sell_limit_down", Symbol: order.Symbol, Name: order.Name,
-				Message: fmt.Sprintf("%s(%s) 开盘接近跌停，卖不出；止损不撤，继续排队。", order.Name, order.Symbol),
-			})
+			alerts = append(alerts, newAlert("sell_limit_down", order.Symbol, order.Name,
+				fmt.Sprintf("%s(%s) 开盘接近跌停，卖不出；止损不撤，继续排队。", order.Name, order.Symbol), false))
 		} else if order.Stop > 0 && quote.Price <= order.Stop {
-			alerts = append(alerts, Alert{
-				Kind: "sell_stop", Symbol: order.Symbol, Name: order.Name,
-				Message: fmt.Sprintf("%s(%s) 已触及挂单止损 %.2f，现价 %.2f，确认卖单状态。",
-					order.Name, order.Symbol, order.Stop, quote.Price),
-			})
+			alerts = append(alerts, newAlert("sell_stop", order.Symbol, order.Name,
+				fmt.Sprintf("%s(%s) 已触及挂单止损 %.2f，现价 %.2f，确认卖单状态。",
+					order.Name, order.Symbol, order.Stop, quote.Price), false))
 		}
 	}
 	return alerts
@@ -287,12 +335,12 @@ func (d *Desk) Intraday(opts IntradayOptions) IntradayResult {
 		result.Quotes[symbol] = q
 	}
 
-	result.Alerts = append(CheckPositionAlerts(positions, result.Quotes), CheckPendingAlerts(pending, result.Quotes, s)...)
+	day := now.Format("2006-01-02")
+	result.Alerts = append(checkPositionAlerts(positions, result.Quotes, day), CheckPendingAlerts(pending, result.Quotes, s)...)
 	if opts.Auction || IsAuctionTime(now) {
 		result.Checklist = AuctionChecklist(pending, result.Quotes, s)
 	}
 
-	day := now.Format("2006-01-02")
 	if !opts.NoDedup {
 		for _, alert := range result.Alerts {
 			if d.store.GetKV("intraday:"+day+":"+alert.Key()) != "1" {
