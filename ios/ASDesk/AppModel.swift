@@ -827,7 +827,7 @@ final class AppModel: ObservableObject {
         let fresh = (result.fresh ?? []).sorted { $0.noticePriority > $1.noticePriority }
         let checklist = result.checklist ?? []
         let title: String
-        let body: String
+        var body: String
         if !fresh.isEmpty {
             title = fresh.count > 1 ? "盘中风控 · \(fresh.count) 条" : "盘中风控"
             let lines = fresh.prefix(3).map { "【\($0.kindLabel)】\($0.displayName)：\($0.message)" }
