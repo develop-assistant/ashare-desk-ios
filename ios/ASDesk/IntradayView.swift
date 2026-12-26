@@ -12,6 +12,7 @@ struct IntradayView: View {
                     if let result = model.intraday {
                         status(result)
                         staleQuotes(result)
+                        externalQuotes(result)
                         checklist(result)
                         alerts(result)
                         quotes(result)
@@ -115,6 +116,44 @@ struct IntradayView: View {
     }
 
     @ViewBuilder
+    private func externalQuotes(_ result: IntradayResult) -> some View {
+        let items = result.externalQuotes ?? []
+        let warning = result.externalWarning ?? ""
+        if !items.isEmpty || !warning.isEmpty {
+            SectionCard(title: "外盘实时", subtitle: items.isEmpty ? "不可用" : "\(items.count) 项") {
+                ForEach(items) { item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.name).font(.caption.weight(.medium))
+                            HStack(spacing: 4) {
+                                if let time = item.time, !time.isEmpty {
+                                    Text(time)
+                                }
+                                if let source = item.source, !source.isEmpty {
+                                    Text("· \(source)")
+                                }
+                            }
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Text(Fmt.price(item.price)).font(.caption.monospacedDigit())
+                        Text(Fmt.signedPct(item.changePct))
+                            .font(.caption.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(Fmt.pnlColor(item.changePct))
+                    }
+                    .padding(.vertical, 2)
+                }
+                if !warning.isEmpty {
+                    Text(warning)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.gold)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
     private func checklist(_ result: IntradayResult) -> some View {
         let items = result.checklist ?? []
         if !items.isEmpty {
@@ -180,9 +219,9 @@ struct IntradayView: View {
 
     private func alertColor(_ kind: String) -> Color {
         switch kind {
-        case "stop", "limit_down_stop", "sell_stop", "quote_outage": return Theme.down
+        case "stop", "limit_down_stop", "sell_stop", "quote_outage", "external_crash": return Theme.down
         case "target": return Theme.up
-        case "near_stop", "buy_gap", "buy_limit_up", "sell_limit_down", "t0_profit_trail": return Theme.gold
+        case "near_stop", "buy_gap", "buy_limit_up", "sell_limit_down", "t0_profit_trail", "external_weak": return Theme.gold
         default: return Theme.accent
         }
     }

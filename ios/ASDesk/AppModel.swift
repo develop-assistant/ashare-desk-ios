@@ -590,7 +590,11 @@ final class AppModel: ObservableObject {
                         Self.isPreCloseWindowNow() && self.preCloseSummaryDay != today && !riskAlerts.isEmpty
                     if preCloseDue {
                         // 收盘前巡检把当前仍有效的风险类告警重新汇总一次（包括今天早些时候已提醒过的）。
-                        self.deliverPreCloseNotice(riskAlerts, quoteWarning: result.quoteWarning)
+                        let warnings = [result.quoteWarning, result.externalWarning]
+                            .compactMap { $0 }
+                            .filter { !$0.isEmpty }
+                            .joined(separator: "；")
+                        self.deliverPreCloseNotice(riskAlerts, quoteWarning: warnings.isEmpty ? nil : warnings)
                         self.preCloseSummaryDay = today
                     } else if notify && result.needsNotice {
                         self.deliverIntradayNotice(result)
@@ -834,8 +838,10 @@ final class AppModel: ObservableObject {
             title = "盘中风控"
             body = result.text
         }
-        if let warning = result.quoteWarning, !warning.isEmpty {
-            body += "\n⚠︎ \(warning)"
+        for warning in [result.quoteWarning, result.externalWarning] {
+            if let warning, !warning.isEmpty {
+                body += "\n⚠︎ \(warning)"
+            }
         }
         postLocalNotification(identifier: "asdesk.intraday.\(UUID().uuidString)", title: title, body: body)
         // 即使通知权限没开，App 前台也会弹窗，避免高价值告警被静默吞掉。

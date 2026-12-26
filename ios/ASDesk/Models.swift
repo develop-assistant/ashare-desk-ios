@@ -737,18 +737,22 @@ extension IntradayAlert {
         case "sell_stop": return "卖单止损"
         case "t0_profit_trail": return "利润保护"
         case "quote_outage": return "行情断流"
+        case "external_weak": return "外盘走弱"
+        case "external_crash": return "外盘急跌"
         default: return kind
         }
     }
 
-    // 通知排序：行情断流和止损/跌停/卖单止损优先，其次 T+0 利润保护、接近止损与目标。
+    // 通知排序：行情断流和止损/跌停/卖单止损优先，其次外盘急跌、T+0 利润保护、外盘走弱、接近止损与目标。
     var noticePriority: Int {
         switch kind {
         case "quote_outage": return 110
         case "limit_down_stop": return 100
         case "stop": return 95
         case "sell_stop": return 90
+        case "external_crash": return 88
         case "t0_profit_trail": return 85
+        case "external_weak": return 82
         case "near_stop": return 80
         case "sell_limit_down": return 75
         case "target": return 70
@@ -764,7 +768,8 @@ extension IntradayAlert {
     // 收盘前巡检只汇总会影响持仓/卖出决策的风险类告警，不重复播报开盘买入偏离。
     var isPositionRisk: Bool {
         switch kind {
-        case "stop", "limit_down_stop", "near_stop", "t0_profit_trail", "target", "sell_stop", "sell_limit_down":
+        case "stop", "limit_down_stop", "near_stop", "t0_profit_trail", "target", "sell_stop", "sell_limit_down",
+             "external_weak", "external_crash":
             return true
         default:
             return false
@@ -780,12 +785,26 @@ struct QuoteIssue: Codable, Identifiable {
     var id: String { symbol }
 }
 
+struct ExternalQuote: Codable, Identifiable {
+    var id: String
+    var name: String
+    var price: Double
+    var prevClose: Double
+    var changePct: Double
+    var high: Double?
+    var low: Double?
+    var time: String?
+    var source: String?
+}
+
 struct IntradayResult: Codable {
     var generatedAt: String
     var quotes: [String: Quote]?
     var staleQuotes: [QuoteIssue]?
     var quoteWarning: String?
     var quoteOutage: Bool?
+    var externalQuotes: [ExternalQuote]?
+    var externalWarning: String?
     var alerts: [IntradayAlert]?
     var fresh: [IntradayAlert]?
     var checklist: [String]?

@@ -61,20 +61,22 @@ type QuoteIssue struct {
 
 // IntradayResult 盘中检查结果。Fresh 是去重后真正需要提醒的告警。
 type IntradayResult struct {
-	GeneratedAt  string           `json:"generated_at"`
-	Quotes       map[string]Quote `json:"quotes"`
-	StaleQuotes  []QuoteIssue     `json:"stale_quotes,omitempty"`
-	QuoteWarning string           `json:"quote_warning,omitempty"`
-	QuoteOutage  bool             `json:"quote_outage,omitempty"`
-	Alerts       []Alert          `json:"alerts"`
-	Fresh        []Alert          `json:"fresh"`
-	Checklist    []string         `json:"checklist"`
-	Text         string           `json:"text"`
-	Skipped      bool             `json:"skipped"`
-	Reason       string           `json:"reason"`
-	TradingDay   bool             `json:"trading_day"`
-	InSession    bool             `json:"in_session"`
-	NeedsNotice  bool             `json:"needs_notice"`
+	GeneratedAt     string           `json:"generated_at"`
+	Quotes          map[string]Quote `json:"quotes"`
+	StaleQuotes     []QuoteIssue     `json:"stale_quotes,omitempty"`
+	QuoteWarning    string           `json:"quote_warning,omitempty"`
+	QuoteOutage     bool             `json:"quote_outage,omitempty"`
+	ExternalQuotes  []ExternalQuote  `json:"external_quotes,omitempty"`
+	ExternalWarning string           `json:"external_warning,omitempty"`
+	Alerts          []Alert          `json:"alerts"`
+	Fresh           []Alert          `json:"fresh"`
+	Checklist       []string         `json:"checklist"`
+	Text            string           `json:"text"`
+	Skipped         bool             `json:"skipped"`
+	Reason          string           `json:"reason"`
+	TradingDay      bool             `json:"trading_day"`
+	InSession       bool             `json:"in_session"`
+	NeedsNotice     bool             `json:"needs_notice"`
 }
 
 const (
@@ -576,7 +578,35 @@ func (d *Desk) Intraday(opts IntradayOptions) IntradayResult {
 		applyQuotesToPositions(d.store, result.Quotes)
 	}
 
+	// 跨境权益 ETF 的实时外盘风险检查：只对持仓/挂单里映射到外盘基准的基金发起。
+	externalAlerts := []Alert{}
+	if !opts.Mock {
+		exposures := externalExposures(positions, pending, day)
+		if len(exposures) > 0 {
+			needed := map[string]bool{}
+			for _, exp := range exposures {
+				for _, id := range exp.Benchmarks {
+					needed[id] = true
+				}
+			}
+			extQuotes, extWarning := loadExternalQuotesFn(now, result.InSession, needed)
+			result.ExternalWarning = extWarning
+			if len(extQuotes) > 0 {
+				ids := make([]string, 0, len(extQuotes))
+				for id := range extQuotes {
+					ids = append(ids, id)
+				}
+				sort.Strings(ids)
+				for _, id := range ids {
+					result.ExternalQuotes = append(result.ExternalQuotes, extQuotes[id])
+				}
+			}
+			externalAlerts = buildExternalAlerts(exposures, extQuotes)
+		}
+	}
+
 	result.Alerts = append(checkPositionAlerts(positions, result.Quotes, day), CheckPendingAlerts(pending, result.Quotes, s)...)
+	result.Alerts = append(result.Alerts, externalAlerts...)
 	if opts.Auction || IsAuctionTime(now) {
 		result.Checklist = AuctionChecklist(pending, result.Quotes, s)
 	}
@@ -608,12 +638,18 @@ func (d *Desk) Intraday(opts IntradayOptions) IntradayResult {
 		if result.QuoteWarning != "" {
 			result.Text = result.QuoteWarning + "\n" + result.Text
 		}
+		if result.ExternalWarning != "" {
+			result.Text += "\n" + result.ExternalWarning
+		}
 		return result
 	}
 	result.NeedsNotice = true
 	result.Text = formatIntraday(result.Fresh, result.Checklist)
 	if result.QuoteWarning != "" {
 		result.Text = result.QuoteWarning + "\n" + result.Text
+	}
+	if result.ExternalWarning != "" {
+		result.Text += "\n" + result.ExternalWarning
 	}
 	return result
 }

@@ -75,7 +75,8 @@
 | `status.go` | 一屏状态 |
 | `clock.go` | 固定北京时间；iOS 上 `time.Local` 会被 Go 设成 UTC |
 | `calendar.go` | 交易日历、集合竞价/交易时段判断 |
-| `intraday.go` | 持仓/挂单盘中告警、T+0/T+1 可卖标记、T+0 利润回吐提醒、9:25 清单 |
+| `intraday.go` | 持仓/挂单盘中告警、T+0/T+1 可卖标记、T+0 利润回吐提醒、行情新鲜度/断流、9:25 清单 |
+| `external_intraday.go` | 跨境权益 ETF 实时外盘基准抓取（新浪期货/港股指数，腾讯备用）、映射与走弱/急跌提醒 |
 | `util.go` | 原子写 JSON、格式化、小工具 |
 
 ---
@@ -268,7 +269,22 @@ ASDeskData/
 - `t0_profit_trail`：再次触发时，要求当前日内最高价比上次提醒时的高点再高至少 0.5%，且 10 分钟冷却期已满；提醒后更新记录的新高。
 - 这些规则避免在止损线附近来回抖动时每 30 秒重复轰炸，同时避免真正的新高回吐或二次破位被永久去重。
 
-### 6.3 通知、点击直达与收盘前巡检
+### 6.3 跨境 ETF 实时外盘提醒
+
+`external_intraday.go` 只在持仓或挂单里存在跨境权益 ETF 且能确定外盘基准映射时请求外盘数据：
+
+- 新浪港股指数现货：`rt_hkHSI` / `rt_hkHSTECH` / `rt_hkHSCEI`（`https://hq.sinajs.cn/list=...`，需 `Referer: https://finance.sina.com.cn`）
+- 新浪全球期货：`hf_HSI`（恒指期货）/ `hf_NQ`（纳指100期货）/ `hf_ES`（标普500期货）/ `hf_YM`（道指期货）/ `hf_NK`（日经225期货）
+- 备用：腾讯港股指数 `https://qt.gtimg.cn/q=hkHSI,hkHSTECH,hkHSCEI`；腾讯仅提供 `hf_ES` / `hf_HSI` 期货作为补充，`hf_NQ` / `hf_YM` / `hf_NK` 不可用。
+- 东方财富 push2 接口实测会间歇空响应，不作为主源。
+
+基准映射（`externalBenchmarksFor`）：`513100`/纳指关键词→`NQ`；`513500`/标普关键词→`ES`；`159920`/恒生/港股/国企→`HSI`+`HSIF`（通用恒生类含 `HSCEI`）；恒生科技→`HSTECH`+`HSIF`；中概互联→`HSTECH`+`HSI`；道指→`YM`；日经→`NK`；无法确定映射的跨境基金不接外盘、不伪造信号。
+
+- 外盘行情同样校验时间：必须是今日数据；A 股交易时段内超过 3 分钟未更新视为过期，过期/缺失不参与提醒。`IntradayResult.external_quotes` 返回新鲜外盘快照供盘中页展示，`external_warning` 显示部分缺失或全部不可用。
+- 取该 ETF 映射基准中涨跌幅最差者：`<= -1.5%` 生成 `external_weak`“外盘走弱”，`<= -2.5%` 生成 `external_crash`“外盘急跌”；同一 ETF 同类提醒每天一次，先走弱后急跌因类型不同仍会提醒。提醒进入现有去重、通知优先级（外盘急跌高于 T+0 利润保护，外盘走弱低于 T+0 利润保护）和收盘前巡检（`isPositionRisk`）。只提醒，不自动下单、不改计划。
+- `Mock` 模式不请求外盘；测试通过 `loadExternalQuotesFn` 注入固定外盘行情。
+
+### 6.4 通知、点击直达与收盘前巡检
 
 iOS 无法后台常驻，所以：
 
