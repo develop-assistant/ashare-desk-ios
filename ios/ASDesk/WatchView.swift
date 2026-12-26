@@ -113,8 +113,9 @@ private struct WatchRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(item.name).font(.body.weight(.medium))
+                    Text(item.name).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.85)
                     Pill(text: item.exchangeLabel, color: .secondary)
+                    Pill(text: item.ruleLabel, color: item.t0 == true ? Theme.accent : .secondary)
                 }
                 Text("\(item.symbol) · \(item.sector)")
                     .font(.caption)

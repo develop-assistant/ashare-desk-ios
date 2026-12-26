@@ -38,11 +38,28 @@ func (d *Desk) Settings() Settings {
 	return d.settings
 }
 
-// Watchlist 返回当前自选池副本。
+// enrichWatch 给自选副本补上由代码/名称推导出的交易制度与 ETF 风险分类。
+// 不在账本里持久化这些派生字段，规则变化后重新计算即可。
+func enrichWatch(w Watch) Watch {
+	inst := InstrumentFor(w.Symbol, w.Name)
+	w.T0 = inst.T0
+	w.RiskClass = inst.RiskClass
+	return w
+}
+
+func enrichWatchlist(list []Watch) []Watch {
+	out := make([]Watch, len(list))
+	for i, w := range list {
+		out[i] = enrichWatch(w)
+	}
+	return out
+}
+
+// Watchlist 返回当前自选池副本（带 T+0/T+1 与风险分类）。
 func (d *Desk) Watchlist() []Watch {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return append([]Watch(nil), d.watchlist...)
+	return enrichWatchlist(d.watchlist)
 }
 
 // Store 返回账本。调用方应通过 Desk 方法进行写入。
@@ -488,7 +505,7 @@ type DeskState struct {
 func (d *Desk) LoadState() DeskState {
 	d.mu.Lock()
 	s := d.settings
-	watchlist := append([]Watch(nil), d.watchlist...)
+	watchlist := enrichWatchlist(d.watchlist)
 	d.mu.Unlock()
 	latest, hasPlan := d.store.LatestPlan()
 	var plan *Plan

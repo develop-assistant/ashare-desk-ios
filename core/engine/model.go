@@ -15,11 +15,13 @@ const (
 
 // Watch 自选池条目。
 type Watch struct {
-	Symbol   string `json:"symbol"`
-	Name     string `json:"name"`
-	Exchange string `json:"exchange"`
-	Sector   string `json:"sector"`
-	Sleeve   string `json:"sleeve,omitempty"`
+	Symbol    string       `json:"symbol"`
+	Name      string       `json:"name"`
+	Exchange  string       `json:"exchange"`
+	Sector    string       `json:"sector"`
+	Sleeve    string       `json:"sleeve,omitempty"`
+	T0        bool         `json:"t0"`
+	RiskClass ETFRiskClass `json:"risk_class,omitempty"`
 }
 
 // Signal 策略产出的买点。条件共振成立才会出现，不做模糊打分。

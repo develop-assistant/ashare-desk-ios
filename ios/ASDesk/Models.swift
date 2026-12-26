@@ -9,6 +9,8 @@ struct Watch: Codable, Identifiable, Hashable {
     let exchange: String
     let sector: String
     var sleeve: String?
+    var t0: Bool?
+    var riskClass: String?
     var id: String { symbol }
 
     var exchangeLabel: String {
@@ -19,6 +21,8 @@ struct Watch: Codable, Identifiable, Hashable {
         default: return exchange.uppercased()
         }
     }
+
+    var ruleLabel: String { t0 == true ? "T+0" : "T+1" }
 }
 
 struct Settings: Codable, Equatable {
@@ -566,6 +570,8 @@ struct SignalCard: Codable {
     var symbol: String
     var name: String
     var sector: String
+    var t0: Bool?
+    var riskClass: String?
     var facts: CardFacts
     var market: MarketState?
     var signal: Signal?

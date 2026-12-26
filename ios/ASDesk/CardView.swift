@@ -73,10 +73,13 @@ private struct CardDetail: View {
 
     private var header: some View {
         SectionCard(title: card.name, subtitle: card.symbol) {
-            HStack {
+            HStack(spacing: 6) {
                 Pill(text: card.sector.isEmpty ? "板块未填" : card.sector, color: Theme.gold)
-                Pill(text: card.planStatus, color: Theme.accent)
-                Spacer()
+                Pill(text: card.t0 == true ? "T+0" : "T+1", color: card.t0 == true ? Theme.accent : .secondary)
+                if !card.planStatus.isEmpty {
+                    Pill(text: card.planStatus, color: Theme.accent)
+                }
+                Spacer(minLength: 4)
                 Text(Fmt.price(card.facts.close))
                     .font(.title3.monospacedDigit().weight(.semibold))
             }

@@ -25,6 +25,8 @@ type SignalCard struct {
 	Symbol     string         `json:"symbol"`
 	Name       string         `json:"name"`
 	Sector     string         `json:"sector"`
+	T0         bool           `json:"t0"`
+	RiskClass  ETFRiskClass   `json:"risk_class,omitempty"`
 	Facts      CardFacts      `json:"facts"`
 	Market     *MarketState   `json:"market,omitempty"`
 	Signal     *Signal        `json:"signal,omitempty"`
@@ -198,9 +200,11 @@ func BuildCard(store *Store, s Settings, watchlist []Watch, query string, includ
 		}
 	}
 	hard := BlockEvents(events)
+	inst := InstrumentFor(symbol, name)
 
 	card := SignalCard{
-		Symbol: symbol, Name: name, Sector: sector, Facts: facts, Market: market,
+		Symbol: symbol, Name: name, Sector: sector, T0: inst.T0, RiskClass: inst.RiskClass,
+		Facts: facts, Market: market,
 		Signal: signal, Position: position, Entry: entry, Exit: exitOrder,
 		PlanStatus: planStatus, Blocked: blocked, Portfolio: portfolio,
 		Events: events, EventNote: eventNote,
