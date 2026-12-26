@@ -80,7 +80,18 @@ jobs:
           go install "golang.org/x/mobile/cmd/gobind@${MOBILE_VERSION}"
 
       - name: Build unsigned IPA
-        run: bash scripts/build-unsigned-ipa.sh
+        run: |
+          set -o pipefail
+          bash scripts/build-unsigned-ipa.sh 2>&1 | tee build.log
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ASDesk-build-log-${{ github.run_number }}
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Verify IPA
         run: |

@@ -520,11 +520,12 @@ final class AppModel: ObservableObject {
     // 筛选在 Go 后台任务里执行，这里只定时拉取进度，不占用全局 busy 遮罩。
     private func startScreenPolling() {
         if screenPollTimer == nil {
-            let timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.pollScreenOnce() }
+            screenPollTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.screenRunning else { return }
+                    self.pollScreenOnce()
+                }
             }
-            RunLoop.main.add(timer, forMode: .common)
-            screenPollTimer = timer
         }
         pollScreenOnce()
     }
@@ -652,11 +653,12 @@ final class AppModel: ObservableObject {
     func startPolling() {
         if pollTimer == nil {
             // 交易时段每 30 秒检查一次；非交易时段 intradayTick 直接跳过，不联网。
-            let timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.intradayTick() }
+            pollTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, !self.busy, self.state != nil else { return }
+                    self.intradayTick()
+                }
             }
-            RunLoop.main.add(timer, forMode: .common)
-            pollTimer = timer
         }
         intradayTick()
     }
@@ -728,7 +730,7 @@ final class AppModel: ObservableObject {
         center.getNotificationSettings { settings in
             DispatchQueue.main.async {
                 let status = settings.authorizationStatus
-                self.notificationsEnabled = status == .authorized || status == .provisional || status == .ephemeral
+                self.notificationsEnabled = status == .authorized || status == .provisional
                 if status == .notDetermined && !self.notificationPermissionAsked {
                     self.notificationPermissionAsked = true
                     self.requestNotificationAuthorization(userInitiated: false)
