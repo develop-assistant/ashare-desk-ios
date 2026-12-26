@@ -16,7 +16,7 @@ import (
 )
 
 // Version 与 iOS 关于页一致。
-const Version = "1.1.9"
+const Version = "1.2.0"
 
 type screenJob struct {
 	mu       sync.Mutex
