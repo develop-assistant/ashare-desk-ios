@@ -113,7 +113,7 @@ struct SettingsView: View {
                     Toggle("自动填写模拟盘", isOn: $draft.autoPaper)
                     Toggle("检查公告事件", isOn: $draft.useNews)
                     Toggle("自动检查解禁", isOn: $draft.autoEvents)
-                    Toggle("每日计划提醒", isOn: $draft.reminderEnabled)
+                    Toggle("每日计划与收盘前提醒", isOn: $draft.reminderEnabled)
                     HStack {
                         Text("提醒时间")
                         Spacer()
@@ -125,7 +125,7 @@ struct SettingsView: View {
                 } header: {
                     Text("自动化")
                 } footer: {
-                    Text("App 不常驻后台。每日本地提醒负责叫你打开 App；App 在前台时交易时段每 30 秒自动检查，新告警会同时发系统通知和 App 内弹窗。")
+                    Text("App 不常驻后台。每日本地提醒负责叫你打开 App；有持仓或挂单时，工作日 14:50 还会发一条收盘前提醒。App 在前台时交易时段每 30 秒自动检查，新告警会同时发系统通知和 App 内弹窗。")
                 }
 
                 Section {

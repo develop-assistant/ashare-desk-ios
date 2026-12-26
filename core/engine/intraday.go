@@ -3,7 +3,9 @@ package engine
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Alert 一条盘中风控提醒。只提醒，不自动下单、不改账本。
@@ -49,19 +51,190 @@ type IntradayOptions struct {
 	NoDedup bool `json:"no_dedup"`
 }
 
+// QuoteIssue 一条被剔除的过期/缺失行情记录。
+type QuoteIssue struct {
+	Symbol string `json:"symbol"`
+	Name   string `json:"name,omitempty"`
+	Reason string `json:"reason"`
+	Time   string `json:"time,omitempty"`
+}
+
 // IntradayResult 盘中检查结果。Fresh 是去重后真正需要提醒的告警。
 type IntradayResult struct {
-	GeneratedAt string           `json:"generated_at"`
-	Quotes      map[string]Quote `json:"quotes"`
-	Alerts      []Alert          `json:"alerts"`
-	Fresh       []Alert          `json:"fresh"`
-	Checklist   []string         `json:"checklist"`
-	Text        string           `json:"text"`
-	Skipped     bool             `json:"skipped"`
-	Reason      string           `json:"reason"`
-	TradingDay  bool             `json:"trading_day"`
-	InSession   bool             `json:"in_session"`
-	NeedsNotice bool             `json:"needs_notice"`
+	GeneratedAt  string           `json:"generated_at"`
+	Quotes       map[string]Quote `json:"quotes"`
+	StaleQuotes  []QuoteIssue     `json:"stale_quotes,omitempty"`
+	QuoteWarning string           `json:"quote_warning,omitempty"`
+	QuoteOutage  bool             `json:"quote_outage,omitempty"`
+	Alerts       []Alert          `json:"alerts"`
+	Fresh        []Alert          `json:"fresh"`
+	Checklist    []string         `json:"checklist"`
+	Text         string           `json:"text"`
+	Skipped      bool             `json:"skipped"`
+	Reason       string           `json:"reason"`
+	TradingDay   bool             `json:"trading_day"`
+	InSession    bool             `json:"in_session"`
+	NeedsNotice  bool             `json:"needs_notice"`
+}
+
+const (
+	quoteMaxAge          = 3 * time.Minute
+	quoteOutageRounds    = 3
+	alertRearmBuffer     = 0.005
+	alertRealertCooldown = 10 * time.Minute
+	trailRearmStep       = 0.005
+)
+
+// intradayNow 单独抽出来，便于测试时固定时间。
+var intradayNow = Now
+
+// quoteStaleReason 返回空字符串表示行情新鲜可用；否则返回过期/缺失原因。
+// 交易时段内要求行情是今日且不超过 3 分钟未更新；非交易时段手工检查只要求今日数据。
+func quoteStaleReason(q Quote, now time.Time, inSession bool) string {
+	qt, ok := quoteTimeValue(q)
+	if !ok {
+		return "缺少可识别的行情时间"
+	}
+	if !dateOnly(qt).Equal(dateOnly(now)) {
+		return "行情不是今日数据（" + quoteStamp(q) + "）"
+	}
+	if inSession {
+		age := now.Sub(qt)
+		if age > quoteMaxAge {
+			return fmt.Sprintf("行情已过期 %d 秒（%s）", int(age.Seconds()), quoteStamp(q))
+		}
+		if age < -2*time.Minute {
+			return "行情时间晚于当前时间"
+		}
+	}
+	return ""
+}
+
+func quoteIssueSummary(items []QuoteIssue) string {
+	parts := []string{}
+	for i, item := range items {
+		if i >= 3 {
+			break
+		}
+		label := item.Name
+		if label == "" {
+			label = item.Symbol
+		}
+		if item.Symbol != "" && label != item.Symbol {
+			label += "(" + item.Symbol + ")"
+		}
+		parts = append(parts, label)
+	}
+	text := strings.Join(parts, "、")
+	if len(items) > 3 {
+		text += fmt.Sprintf(" 等 %d 只", len(items))
+	}
+	return text
+}
+
+func highValueAlertKind(kind string) bool {
+	switch kind {
+	case "stop", "limit_down_stop", "sell_stop", "t0_profit_trail":
+		return true
+	}
+	return false
+}
+
+func alertSeenKey(day, alertKey string) string {
+	return "intraday:" + day + ":" + alertKey
+}
+
+func alertLastKey(day, alertKey string) string {
+	return "intraday:" + day + ":last:" + alertKey
+}
+
+func trailHighKey(day, symbol string) string {
+	return "intraday:" + day + ":trail_high:" + symbol
+}
+
+// rearmHighValueAlerts 在止损条件真正解除（价格回到止损上方 0.5%）且冷却期满后，
+// 清除“今日已提醒”标记，让后续再次破位能够重新提醒。
+func (d *Desk) rearmHighValueAlerts(day string, positions []Position, pending []PendingOrder, quotes map[string]Quote, now time.Time) {
+	rearm := func(kind, symbol string) {
+		seenKey := alertSeenKey(day, kind+":"+symbol)
+		if d.store.GetKV(seenKey) != "1" {
+			return
+		}
+		if lastRaw := d.store.GetKV(alertLastKey(day, kind+":"+symbol)); lastRaw != "" {
+			if last, err := strconv.ParseInt(lastRaw, 10, 64); err == nil {
+				if now.Sub(time.Unix(last, 0)) < alertRealertCooldown {
+					return
+				}
+			}
+		}
+		_ = d.store.SetKV(seenKey, "0")
+	}
+	for _, pos := range positions {
+		q, ok := quotes[pos.Symbol]
+		if !ok || q.Price <= 0 || pos.Stop <= 0 {
+			continue
+		}
+		if q.Price > pos.Stop*(1+alertRearmBuffer) {
+			rearm("stop", pos.Symbol)
+			rearm("limit_down_stop", pos.Symbol)
+		}
+	}
+	for _, order := range pending {
+		if strings.EqualFold(order.Side, "BUY") {
+			continue
+		}
+		q, ok := quotes[order.Symbol]
+		if !ok || q.Price <= 0 || order.Stop <= 0 {
+			continue
+		}
+		if q.Price > order.Stop*(1+alertRearmBuffer) {
+			rearm("sell_stop", order.Symbol)
+		}
+	}
+}
+
+// alertIsFresh 判断一条告警是否应该再次提醒。
+// 普通告警每天一次；T+0 利润回吐在出现更高日内高点（至少 +0.5%）且冷却期满后再次提醒。
+func (d *Desk) alertIsFresh(day string, alert Alert, quotes map[string]Quote, now time.Time) bool {
+	seenKey := alertSeenKey(day, alert.Key())
+	if d.store.GetKV(seenKey) != "1" {
+		return true
+	}
+	if alert.Kind != "t0_profit_trail" {
+		return false
+	}
+	q, ok := quotes[alert.Symbol]
+	if !ok || q.High <= 0 {
+		return false
+	}
+	lastRaw := d.store.GetKV(trailHighKey(day, alert.Symbol))
+	lastHigh, err := strconv.ParseFloat(lastRaw, 64)
+	if err != nil || lastHigh <= 0 {
+		return true
+	}
+	if q.High < lastHigh*(1+trailRearmStep) {
+		return false
+	}
+	if lastRaw := d.store.GetKV(alertLastKey(day, alert.Key())); lastRaw != "" {
+		if last, err := strconv.ParseInt(lastRaw, 10, 64); err == nil {
+			if now.Sub(time.Unix(last, 0)) < alertRealertCooldown {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (d *Desk) markAlertSeen(day string, alert Alert, quotes map[string]Quote, now time.Time) {
+	_ = d.store.SetKV(alertSeenKey(day, alert.Key()), "1")
+	if highValueAlertKind(alert.Kind) {
+		_ = d.store.SetKV(alertLastKey(day, alert.Key()), strconv.FormatInt(now.Unix(), 10))
+	}
+	if alert.Kind == "t0_profit_trail" {
+		if q, ok := quotes[alert.Symbol]; ok && q.High > 0 {
+			_ = d.store.SetKV(trailHighKey(day, alert.Symbol), strconv.FormatFloat(q.High, 'f', 4, 64))
+		}
+	}
 }
 
 func quoteFromFrame(f *Frame, name string) (Quote, bool) {
@@ -260,7 +433,8 @@ func (d *Desk) Intraday(opts IntradayOptions) IntradayResult {
 	watchlist := append([]Watch(nil), d.watchlist...)
 	d.mu.Unlock()
 
-	now := Now()
+	now := intradayNow()
+	day := now.Format("2006-01-02")
 	result := IntradayResult{
 		GeneratedAt: now.Format("2006-01-02 15:04:05"),
 		Quotes:      map[string]Quote{},
@@ -309,41 +483,110 @@ func (d *Desk) Intraday(opts IntradayOptions) IntradayResult {
 		names[item.Symbol] = item.Name
 	}
 
+	rawQuotes := map[string]Quote{}
 	if opts.Mock {
 		frames, _, _ := LoadMarket(s, watchlistForSymbols(symbols, names), nil, 40, false, s.ScreenWorkers)
 		for _, symbol := range symbols {
 			if q, ok := quoteFromFrame(frames[symbol], names[symbol]); ok {
-				result.Quotes[symbol] = q
+				rawQuotes[symbol] = q
 			}
 		}
 	} else {
-		result.Quotes = FetchQuotes(symbols)
+		rawQuotes = fetchQuotesFn(symbols)
 	}
-	if len(result.Quotes) == 0 {
-		result.Reason = "实时行情没有取到，本轮不告警。请检查网络或数据源。"
-		result.Text = result.Reason
-		return result
-	}
-	// 盘中轮询也把现价写回持仓，避免用户只在手动刷新时才看到新价格。
-	if !opts.Mock {
-		applyQuotesToPositions(d.store, result.Quotes)
-	}
-	for symbol, q := range result.Quotes {
+	for symbol, q := range rawQuotes {
 		if q.Name == "" {
 			q.Name = names[symbol]
 		}
-		result.Quotes[symbol] = q
+		rawQuotes[symbol] = q
 	}
 
-	day := now.Format("2006-01-02")
+	freshQuotes := map[string]Quote{}
+	staleIssues := []QuoteIssue{}
+	if opts.Mock {
+		// Mock 模式使用历史日线，不做实时时间校验。
+		for symbol, q := range rawQuotes {
+			freshQuotes[symbol] = q
+		}
+	} else {
+		for symbol, q := range rawQuotes {
+			if reason := quoteStaleReason(q, now, result.InSession); reason != "" {
+				staleIssues = append(staleIssues, QuoteIssue{
+					Symbol: symbol, Name: q.Name, Reason: reason, Time: quoteStamp(q),
+				})
+				continue
+			}
+			freshQuotes[symbol] = q
+		}
+		sort.SliceStable(staleIssues, func(i, j int) bool { return staleIssues[i].Symbol < staleIssues[j].Symbol })
+	}
+	result.Quotes = freshQuotes
+	result.StaleQuotes = staleIssues
+	if len(staleIssues) > 0 {
+		result.QuoteWarning = fmt.Sprintf("%d 只标的行情过期或缺失，已暂停对这些标的的盘中告警：%s",
+			len(staleIssues), quoteIssueSummary(staleIssues))
+	}
+
+	// 只在真实交易日 + 交易时段累计行情断流轮次；盘后手工检查不计入，避免误报断流。
+	outageAlert := Alert{}
+	outageTriggered := false
+	if !opts.Mock && result.TradingDay && result.InSession {
+		streakKey := "intraday:quote_fail_streak:" + day
+		notifiedKey := "intraday:quote_fail_notified:" + day
+		if len(freshQuotes) == 0 {
+			streak, _ := strconv.Atoi(d.store.GetKV(streakKey))
+			streak++
+			_ = d.store.SetKV(streakKey, strconv.Itoa(streak))
+			if streak >= quoteOutageRounds {
+				result.QuoteOutage = true
+				msg := fmt.Sprintf("连续 %d 轮未取到有效实时行情，本轮无法检查止损、目标和 T+0 利润保护。请检查网络或行情数据源。", streak)
+				result.QuoteWarning = msg
+				if d.store.GetKV(notifiedKey) != "1" {
+					outageAlert = newAlert("quote_outage", "", "实时行情", msg, false)
+					outageTriggered = true
+					_ = d.store.SetKV(notifiedKey, "1")
+				}
+			}
+		} else if d.store.GetKV(streakKey) != "0" || d.store.GetKV(notifiedKey) != "0" {
+			// 正常时只落盘一次清零，避免每 30 秒轮询都无谓重写账本。
+			_ = d.store.SetKV(streakKey, "0")
+			_ = d.store.SetKV(notifiedKey, "0")
+		}
+	}
+
+	if len(freshQuotes) == 0 {
+		if outageTriggered {
+			result.Alerts = append(result.Alerts, outageAlert)
+			result.Fresh = append(result.Fresh, outageAlert)
+			result.NeedsNotice = true
+			result.Text = formatIntraday(result.Fresh, result.Checklist)
+			return result
+		}
+		if result.QuoteWarning != "" {
+			result.Reason = result.QuoteWarning
+		} else {
+			result.Reason = "实时行情没有取到或已过期，本轮不告警。请检查网络或数据源。"
+		}
+		result.Text = result.Reason
+		return result
+	}
+
+	// 盘中轮询也把现价写回持仓；只写回新鲜行情，过期行情不会覆盖账本现价。
+	if !opts.Mock {
+		applyQuotesToPositions(d.store, result.Quotes)
+	}
+
 	result.Alerts = append(checkPositionAlerts(positions, result.Quotes, day), CheckPendingAlerts(pending, result.Quotes, s)...)
 	if opts.Auction || IsAuctionTime(now) {
 		result.Checklist = AuctionChecklist(pending, result.Quotes, s)
 	}
 
 	if !opts.NoDedup {
+		if !opts.Mock {
+			d.rearmHighValueAlerts(day, positions, pending, result.Quotes, now)
+		}
 		for _, alert := range result.Alerts {
-			if d.store.GetKV("intraday:"+day+":"+alert.Key()) != "1" {
+			if d.alertIsFresh(day, alert, result.Quotes, now) {
 				result.Fresh = append(result.Fresh, alert)
 			}
 		}
@@ -354,7 +597,7 @@ func (d *Desk) Intraday(opts IntradayOptions) IntradayResult {
 			_ = d.store.SetKV(checklistKey, "1")
 		}
 		for _, alert := range result.Fresh {
-			_ = d.store.SetKV("intraday:"+day+":"+alert.Key(), "1")
+			d.markAlertSeen(day, alert, result.Quotes, now)
 		}
 	} else {
 		result.Fresh = append(result.Fresh, result.Alerts...)
@@ -362,10 +605,16 @@ func (d *Desk) Intraday(opts IntradayOptions) IntradayResult {
 
 	if len(result.Fresh) == 0 && len(result.Checklist) == 0 {
 		result.Text = "没有新的盘中告警。"
+		if result.QuoteWarning != "" {
+			result.Text = result.QuoteWarning + "\n" + result.Text
+		}
 		return result
 	}
 	result.NeedsNotice = true
 	result.Text = formatIntraday(result.Fresh, result.Checklist)
+	if result.QuoteWarning != "" {
+		result.Text = result.QuoteWarning + "\n" + result.Text
+	}
 	return result
 }
 

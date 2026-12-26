@@ -46,6 +46,10 @@ struct RootView: View {
         .alert(item: $model.banner) { item in
             Alert(title: Text(item.title), message: Text(item.message), dismissButton: .default(Text("知道了")))
         }
+        .sheet(isPresented: $model.openIntradayRequested) {
+            IntradayView()
+                .environmentObject(model)
+        }
         .onChange(of: scenePhase) { phase in
             switch phase {
             case .active:

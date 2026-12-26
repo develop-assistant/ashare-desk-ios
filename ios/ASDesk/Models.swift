@@ -736,13 +736,15 @@ extension IntradayAlert {
         case "sell_limit_down": return "跌停排队"
         case "sell_stop": return "卖单止损"
         case "t0_profit_trail": return "利润保护"
+        case "quote_outage": return "行情断流"
         default: return kind
         }
     }
 
-    // 通知排序：止损/跌停/卖单止损优先，其次 T+0 利润保护、接近止损与目标。
+    // 通知排序：行情断流和止损/跌停/卖单止损优先，其次 T+0 利润保护、接近止损与目标。
     var noticePriority: Int {
         switch kind {
+        case "quote_outage": return 110
         case "limit_down_stop": return 100
         case "stop": return 95
         case "sell_stop": return 90
@@ -754,11 +756,36 @@ extension IntradayAlert {
         default: return 40
         }
     }
+
+    var displayName: String {
+        symbol.isEmpty ? name : "\(name) \(symbol)"
+    }
+
+    // 收盘前巡检只汇总会影响持仓/卖出决策的风险类告警，不重复播报开盘买入偏离。
+    var isPositionRisk: Bool {
+        switch kind {
+        case "stop", "limit_down_stop", "near_stop", "t0_profit_trail", "target", "sell_stop", "sell_limit_down":
+            return true
+        default:
+            return false
+        }
+    }
+}
+
+struct QuoteIssue: Codable, Identifiable {
+    var symbol: String
+    var name: String?
+    var reason: String
+    var time: String?
+    var id: String { symbol }
 }
 
 struct IntradayResult: Codable {
     var generatedAt: String
     var quotes: [String: Quote]?
+    var staleQuotes: [QuoteIssue]?
+    var quoteWarning: String?
+    var quoteOutage: Bool?
     var alerts: [IntradayAlert]?
     var fresh: [IntradayAlert]?
     var checklist: [String]?

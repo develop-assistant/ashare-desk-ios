@@ -11,6 +11,7 @@ struct IntradayView: View {
                     controls
                     if let result = model.intraday {
                         status(result)
+                        staleQuotes(result)
                         checklist(result)
                         alerts(result)
                         quotes(result)
@@ -68,12 +69,47 @@ struct IntradayView: View {
                 Pill(text: result.tradingDay ? "交易日" : "休市", color: result.tradingDay ? Theme.up : .secondary)
                 Pill(text: result.inSession ? "交易时段" : "非交易时段", color: result.inSession ? Theme.accent : .secondary)
                 Spacer()
+                if result.quoteOutage == true {
+                    Pill(text: "行情断流", color: Theme.down)
+                }
                 if result.needsNotice {
                     Pill(text: "有新提醒", color: Theme.gold)
                 }
             }
+            if let warning = result.quoteWarning, !warning.isEmpty {
+                Text(warning)
+                    .font(.footnote)
+                    .foregroundStyle(result.quoteOutage == true ? Theme.down : Theme.gold)
+            }
             if result.skipped {
                 Text(result.reason).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func staleQuotes(_ result: IntradayResult) -> some View {
+        let items = result.staleQuotes ?? []
+        if !items.isEmpty {
+            SectionCard(title: "行情过期/缺失", subtitle: "\(items.count) 只，已暂停告警") {
+                ForEach(items) { item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(item.symbol.isEmpty ? (item.name ?? "") : "\(item.name ?? "") \(item.symbol)")
+                                .font(.caption.weight(.medium))
+                            Spacer(minLength: 8)
+                            if let time = item.time, !time.isEmpty {
+                                Text(time)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(item.reason)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
             }
         }
     }
@@ -102,7 +138,7 @@ struct IntradayView: View {
                             if let riskClass = alert.riskClass, !riskClass.isEmpty {
                                 Pill(text: alert.t0 == true ? "T+0" : "T+1", color: alert.t0 == true ? Theme.accent : .secondary)
                             }
-                            Text("\(alert.name) \(alert.symbol)")
+                            Text(alert.displayName)
                                 .font(.caption.weight(.medium))
                             Spacer(minLength: 0)
                             if alert.sellableToday == true {
@@ -144,7 +180,7 @@ struct IntradayView: View {
 
     private func alertColor(_ kind: String) -> Color {
         switch kind {
-        case "stop", "limit_down_stop", "sell_stop": return Theme.down
+        case "stop", "limit_down_stop", "sell_stop", "quote_outage": return Theme.down
         case "target": return Theme.up
         case "near_stop", "buy_gap", "buy_limit_up", "sell_limit_down", "t0_profit_trail": return Theme.gold
         default: return Theme.accent

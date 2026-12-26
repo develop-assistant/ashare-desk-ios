@@ -728,6 +728,9 @@ func quoteStamp(q Quote) string {
 	return raw
 }
 
+// fetchQuotesFn 单独抽出来，便于测试时替换实时行情。
+var fetchQuotesFn = FetchQuotes
+
 // FetchQuotes 实时行情：腾讯优先，新浪回退。
 func FetchQuotes(symbols []string) map[string]Quote {
 	out := fetchTencentQuotes(symbols)
@@ -740,6 +743,20 @@ func FetchQuotes(symbols []string) map[string]Quote {
 		}
 	}
 	return out
+}
+
+// quoteTimeValue 把腾讯/新浪的行情时间解析为北京时间；解析失败返回 false。
+func quoteTimeValue(q Quote) (time.Time, bool) {
+	raw := strings.TrimSpace(q.Time)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{"20060102150405", "200601021504", "2006-01-02 15:04:05", "2006-01-02 15:04"} {
+		if t, err := time.ParseInLocation(layout, raw, time.Local); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 func fetchTencentQuotes(symbols []string) map[string]Quote {

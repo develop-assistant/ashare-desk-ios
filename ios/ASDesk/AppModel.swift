@@ -11,10 +11,22 @@ struct AppAlert: Identifiable {
 
 // App 在前台时也允许本地通知显示横幅并响铃；否则系统会静默前台通知。
 final class AppNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    var onOpenIntraday: (() -> Void)?
+
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let identifier = response.notification.request.identifier
+        if identifier.hasPrefix("asdesk.intraday.") || identifier.hasPrefix("asdesk.preclose.") {
+            DispatchQueue.main.async { [weak self] in self?.onOpenIntraday?() }
+        }
+        completionHandler()
     }
 }
 
@@ -39,6 +51,7 @@ final class AppModel: ObservableObject {
     @Published var screenText = ""
     @Published var screenProgress: ScreenProgress?
     @Published var screenRunning = false
+    @Published var openIntradayRequested = false
     @Published var notificationsEnabled = false
     @Published var startupError: String?
     @Published var exportURL: URL?
@@ -50,6 +63,7 @@ final class AppModel: ObservableObject {
     private var screenPollTimer: Timer?
     private var screenPollInFlight = false
     private var toastWorkItem: DispatchWorkItem?
+    private var reminderScheduleSignature = ""
     private var didInitialLoad = false
     private var shownRecovery = false
     private var lastAutoRefresh = Date.distantPast
@@ -63,8 +77,16 @@ final class AppModel: ObservableObject {
         state?.settings.notificationSound ?? true
     }
 
+    private var preCloseSummaryDay: String {
+        get { UserDefaults.standard.string(forKey: "asdesk.preclose_summary_day") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "asdesk.preclose_summary_day") }
+    }
+
     init() {
         UNUserNotificationCenter.current().delegate = notificationDelegate
+        notificationDelegate.onOpenIntraday = { [weak self] in
+            Task { @MainActor in self?.openIntradayRequested = true }
+        }
         var error: NSError?
         if let bridge = ASMobileNewMobile(Bridge.appDataDirectory(), &error) {
             self.bridge = bridge
@@ -562,7 +584,15 @@ final class AppModel: ObservableObject {
                 do {
                     let result: IntradayResult = try Bridge.decode(raw, as: IntradayResult.self)
                     self.intraday = result
-                    if notify && result.needsNotice {
+                    let riskAlerts = (result.alerts ?? []).filter { $0.isPositionRisk }
+                    let today = Self.beijingDayString()
+                    let preCloseDue = notify && !result.skipped && result.tradingDay && result.inSession &&
+                        Self.isPreCloseWindowNow() && self.preCloseSummaryDay != today && !riskAlerts.isEmpty
+                    if preCloseDue {
+                        // 收盘前巡检把当前仍有效的风险类告警重新汇总一次（包括今天早些时候已提醒过的）。
+                        self.deliverPreCloseNotice(riskAlerts, quoteWarning: result.quoteWarning)
+                        self.preCloseSummaryDay = today
+                    } else if notify && result.needsNotice {
                         self.deliverIntradayNotice(result)
                     }
                     if showProgress && result.skipped {
@@ -598,6 +628,21 @@ final class AppModel: ObservableObject {
         let minutes = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
         return (minutes >= 9 * 60 + 15 && minutes <= 11 * 60 + 30) ||
             (minutes >= 13 * 60 && minutes <= 15 * 60)
+    }
+
+    private static func isPreCloseWindowNow() -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let parts = calendar.dateComponents([.hour, .minute], from: Date())
+        let minutes = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+        return minutes >= 14 * 60 + 50 && minutes <= 15 * 60
+    }
+
+    private static func beijingDayString() -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let parts = calendar.dateComponents([.year, .month, .day], from: Date())
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
     func startPolling() {
@@ -701,6 +746,7 @@ final class AppModel: ObservableObject {
                 if let error {
                     if userInitiated { self.present(error) }
                 } else if granted {
+                    self.reminderScheduleSignature = ""
                     self.scheduleReminder()
                     if userInitiated { self.toast("通知已开启") }
                 } else if userInitiated {
@@ -712,21 +758,62 @@ final class AppModel: ObservableObject {
 
     private func scheduleReminder() {
         guard let settings = state?.settings else { return }
+        let hasRisk = !(state?.positions ?? []).isEmpty || !(state?.pending ?? []).isEmpty
+        let signature = "\(settings.reminderEnabled)|\(settings.reminderTime)|\(settings.notificationSound)|\(hasRisk)"
+        // 盘中每 30 秒会刷新账本并触发 configureNotifications，签名不变时不重复删建待发通知。
+        guard signature != reminderScheduleSignature else { return }
+        reminderScheduleSignature = signature
         let center = UNUserNotificationCenter.current()
         let identifier = "asdesk.daily.plan"
         center.removePendingNotificationRequests(withIdentifiers: [identifier])
+        if settings.reminderEnabled {
+            let parts = settings.reminderTime.split(separator: ":").compactMap { Int($0) }
+            if parts.count >= 2 {
+                var components = DateComponents()
+                components.hour = parts[0]
+                components.minute = parts[1]
+                let content = UNMutableNotificationContent()
+                content.title = "A股操盘台"
+                content.body = "该生成下一交易日计划了。先看风险，再看买点。"
+                content.sound = notificationSoundEnabled ? UNNotificationSound.default : nil
+                let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
+                center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+            }
+        }
+        schedulePreCloseReminder(settings: settings, center: center)
+    }
+
+    // 有持仓或挂单时，工作日 14:50 由系统发一条本地提醒，提示打开 App 做收盘前检查。
+    // 它只负责提醒打开 App，不携带任何伪造的实时行情或信号。
+    private func schedulePreCloseReminder(settings: Settings, center: UNUserNotificationCenter) {
+        let identifiers = (2...6).map { "asdesk.preclose.\($0)" }
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
         guard settings.reminderEnabled else { return }
-        let parts = settings.reminderTime.split(separator: ":").compactMap { Int($0) }
-        guard parts.count >= 2 else { return }
-        var components = DateComponents()
-        components.hour = parts[0]
-        components.minute = parts[1]
+        guard !(state?.positions ?? []).isEmpty || !(state?.pending ?? []).isEmpty else { return }
         let content = UNMutableNotificationContent()
-        content.title = "A股操盘台"
-        content.body = "该生成下一交易日计划了。先看风险，再看买点。"
+        content.title = "收盘前提醒"
+        content.body = "距收盘约 10 分钟。打开 App 查看持仓止损、止盈与 T+0 利润保护；系统按收盘确认。"
+        content.sound = settings.notificationSound ? UNNotificationSound.default : nil
+        for weekday in 2...6 {
+            var components = DateComponents()
+            components.weekday = weekday
+            components.hour = 14
+            components.minute = 50
+            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
+            center.add(UNNotificationRequest(identifier: "asdesk.preclose.\(weekday)", content: content, trigger: trigger))
+        }
+    }
+
+    private func postLocalNotification(identifier: String, title: String, body: String) {
+        guard notificationsEnabled else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
         content.sound = notificationSoundEnabled ? UNNotificationSound.default : nil
-        let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
-        center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
+        )
     }
 
     // 汇总本次新告警：高价值优先、最多展示 3 条；系统通知和 App 内弹窗都会发。
@@ -737,7 +824,7 @@ final class AppModel: ObservableObject {
         let body: String
         if !fresh.isEmpty {
             title = fresh.count > 1 ? "盘中风控 · \(fresh.count) 条" : "盘中风控"
-            let lines = fresh.prefix(3).map { "【\($0.kindLabel)】\($0.name) \($0.symbol)：\($0.message)" }
+            let lines = fresh.prefix(3).map { "【\($0.kindLabel)】\($0.displayName)：\($0.message)" }
             body = lines.joined(separator: "\n") + (fresh.count > 3 ? "\n…还有 \(fresh.count - 3) 条，请打开 App 查看" : "")
         } else if !checklist.isEmpty {
             title = "9:25 集合竞价清单"
@@ -747,17 +834,25 @@ final class AppModel: ObservableObject {
             title = "盘中风控"
             body = result.text
         }
-        if notificationsEnabled {
-            let content = UNMutableNotificationContent()
-            content.title = title
-            content.body = body
-            content.sound = notificationSoundEnabled ? UNNotificationSound.default : nil
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
-            UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: "asdesk.intraday.\(UUID().uuidString)", content: content, trigger: trigger)
-            )
+        if let warning = result.quoteWarning, !warning.isEmpty {
+            body += "\n⚠︎ \(warning)"
         }
+        postLocalNotification(identifier: "asdesk.intraday.\(UUID().uuidString)", title: title, body: body)
         // 即使通知权限没开，App 前台也会弹窗，避免高价值告警被静默吞掉。
+        banner = AppAlert(title: title, message: body)
+    }
+
+    // 14:50–15:00 收盘前巡检：把当前仍有效的风险类告警重新汇总提醒一次。
+    private func deliverPreCloseNotice(_ alerts: [IntradayAlert], quoteWarning: String? = nil) {
+        let sorted = alerts.sorted { $0.noticePriority > $1.noticePriority }
+        let title = sorted.count > 1 ? "收盘前巡检 · \(sorted.count) 条" : "收盘前巡检"
+        let lines = sorted.prefix(3).map { "【\($0.kindLabel)】\($0.displayName)：\($0.message)" }
+        var body = "临近收盘，请确认：\n" + lines.joined(separator: "\n") +
+            (sorted.count > 3 ? "\n…还有 \(sorted.count - 3) 条，请打开 App 查看" : "")
+        if let warning = quoteWarning, !warning.isEmpty {
+            body += "\n⚠︎ \(warning)"
+        }
+        postLocalNotification(identifier: "asdesk.intraday.\(UUID().uuidString)", title: title, body: body)
         banner = AppAlert(title: title, message: body)
     }
 
