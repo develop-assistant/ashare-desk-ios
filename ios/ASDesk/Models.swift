@@ -774,6 +774,30 @@ struct ScreenPayload: Codable {
     var text: String
 }
 
+struct ScreenProgress: Codable {
+    var running: Bool?
+    var phase: String
+    var label: String
+    var message: String
+    var done: Int
+    var total: Int
+    var percent: Double
+}
+
+struct ScreenStartPayload: Codable {
+    var started: Bool
+    var progress: ScreenProgress?
+}
+
+struct ScreenPollPayload: Codable {
+    var running: Bool
+    var finished: Bool
+    var progress: ScreenProgress?
+    var result: ScreenResult?
+    var text: String?
+    var error: String?
+}
+
 struct WatchCommandPayload: Codable {
     var handled: Bool
     var message: String

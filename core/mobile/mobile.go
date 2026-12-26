@@ -18,10 +18,55 @@ import (
 // Version 与 iOS 关于页一致。
 const Version = "1.1.9"
 
+type screenJob struct {
+	mu       sync.Mutex
+	progress engine.ScreenProgress
+	finished bool
+	result   *engine.ScreenResult
+	text     string
+	err      string
+}
+
+func (j *screenJob) update(p engine.ScreenProgress) {
+	j.mu.Lock()
+	j.progress = p
+	j.mu.Unlock()
+}
+
+func (j *screenJob) snapshotProgress() engine.ScreenProgress {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.progress
+}
+
+func (j *screenJob) finish(result engine.ScreenResult, text string, err error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.finished = true
+	j.progress.Running = false
+	if err != nil {
+		j.err = err.Error()
+		j.progress.Phase = "error"
+		j.progress.Label = "筛选失败"
+		j.progress.Message = j.err
+		return
+	}
+	j.result = &result
+	j.text = text
+	j.progress.Phase = "done"
+	j.progress.Label = "筛选完成"
+	j.progress.Message = fmt.Sprintf("通过 %d 只候选。", len(result.Passed))
+	j.progress.Done = j.progress.Total
+	j.progress.Percent = 100
+}
+
 // Mobile App 的 Go 门面。一个 App 实例只创建一个。
 type Mobile struct {
 	mu   sync.Mutex
 	desk *engine.Desk
+
+	screenMu  sync.Mutex
+	screenJob *screenJob
 }
 
 type envelope struct {
@@ -142,6 +187,69 @@ func (m *Mobile) Screen(symbolsCSV string, days, top, limit int, refresh bool) s
 		return errJSON(err)
 	}
 	return okJSON(map[string]any{"result": result, "text": engine.FormatScreen(result)})
+}
+
+// StartScreen 在后台启动候选筛选并立即返回，不占用其他桥接操作的锁。
+// 调用方用 ScreenPoll 查询进度，完成后在同一响应里拿到结果。
+func (m *Mobile) StartScreen(symbolsCSV string, days, top, limit int, refresh bool) string {
+	opts := engine.ScreenOptions{
+		Symbols: splitSymbols(symbolsCSV), Days: days, Top: top, Limit: limit, Refresh: refresh,
+	}
+	m.screenMu.Lock()
+	if current := m.screenJob; current != nil {
+		current.mu.Lock()
+		running := !current.finished
+		current.mu.Unlock()
+		if running {
+			m.screenMu.Unlock()
+			return okJSON(map[string]any{"started": false, "progress": current.snapshotProgress()})
+		}
+	}
+	job := &screenJob{progress: engine.ScreenProgress{
+		Running: true, Phase: "starting", Label: "准备筛选", Message: "正在准备筛选…", Percent: 1,
+	}}
+	m.screenJob = job
+	m.screenMu.Unlock()
+
+	go func() {
+		result, err := m.desk.ScreenWithProgress(opts, job.update)
+		text := ""
+		if err == nil {
+			text = engine.FormatScreen(result)
+		}
+		job.finish(result, text, err)
+	}()
+	return okJSON(map[string]any{"started": true, "progress": job.snapshotProgress()})
+}
+
+// ScreenPoll 返回后台筛选的当前进度；完成后附带 result/text/error。
+func (m *Mobile) ScreenPoll() string {
+	m.screenMu.Lock()
+	job := m.screenJob
+	m.screenMu.Unlock()
+	if job == nil {
+		return okJSON(map[string]any{
+			"running": false, "finished": false,
+			"progress": engine.ScreenProgress{Phase: "idle", Label: "未开始", Message: "还没有筛选任务。"},
+		})
+	}
+	job.mu.Lock()
+	defer job.mu.Unlock()
+	data := map[string]any{
+		"running":  !job.finished,
+		"finished": job.finished,
+		"progress": job.progress,
+	}
+	if job.result != nil {
+		data["result"] = job.result
+	}
+	if job.text != "" {
+		data["text"] = job.text
+	}
+	if job.err != "" {
+		data["error"] = job.err
+	}
+	return okJSON(data)
 }
 
 // RecordText 解析自然语言成交并写入账本。

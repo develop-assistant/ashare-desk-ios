@@ -70,7 +70,7 @@
 | `report.go` | 计划、账本、回测、组合风险文本 |
 | `review.go` | 复盘统计；可选 DeepSeek 解释 |
 | `backtest.go` | 历史回放、成交、基准、滚动窗口、Bootstrap |
-| `screener.go` | 候选筛选；默认股票池来自指数成分 |
+| `screener.go` | 候选筛选；默认股票池来自指数成分；`ScreenWithProgress` 回调加载/计算进度 |
 | `universe.go` | 沪深300+中证500 成分获取与 7 天本地缓存 |
 | `status.go` | 一屏状态 |
 | `clock.go` | 固定北京时间；iOS 上 `time.Local` 会被 Go 设成 UTC |
@@ -212,7 +212,7 @@ ASDeskData/
 
 所有写入使用：
 
-1. 写 `*.tmp` 并调用 `fsync`；
+1. 写带随机后缀的临时文件（`*.tmp-*`）并调用 `fsync`，避免后台筛选与扫描同时写缓存时争用同一临时文件；
 2. 覆盖前把上一份文件复制为 `*.bak`；
 3. 用 `os.Rename` 原子替换目标文件；
 4. 目录项也尽量 `fsync`。
@@ -285,6 +285,15 @@ App 端的 `Bridge.swift` 负责：
 - 用 `JSONDecoder.keyDecodingStrategy = .convertFromSnakeCase` 解码。
 - 把错误消息转成 `BridgeError`。
 - 所有 Go 调用放到后台队列，主线程只更新 SwiftUI 状态。
+
+### 7.1 候选筛选后台任务与进度
+
+- 同步的 `Screen` 继续供 CLI/测试使用；App 使用 `StartScreen(...)` 启动后台任务，立即返回；`ScreenPoll()` 返回当前阶段、`done/total`、百分比，完成后附带 `result/text/error`。
+- 进度阶段：`preparing` → `universe`（指数成分/自定义代码）→ `loading`（自选池与候选日线合并加载，统一计数）→ `evaluating` → 可选 `events` → `done`。百分比单调递增。
+- 后台筛选不占用 `Mobile.mu` 全局桥接锁，也不设置 SwiftUI 的全局 `busy` 遮罩；筛选期间仍可切换 Tab、查看持仓/自选、刷新行情或保存设置。筛选在开始时快照设置和自选池，期间设置变更不影响本轮结果。
+- Swift `AppModel` 每 0.4 秒轮询一次进度；关闭筛选页后任务继续，重新打开可看到进度/结果。重复点击开始不会启动第二个任务。
+- 行情缓存文件写入使用唯一临时文件 + 原子重命名，筛选与扫描并发写同一标的缓存不会损坏文件。
+- 这是 App 进程内的后台任务，不是 iOS 系统后台任务：App 切到后台会被系统挂起，无法保证后台常驻完成；回到前台后继续轮询和任务。退出 App 会丢失未完成的筛选任务。
 
 ---
 

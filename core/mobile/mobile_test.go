@@ -136,6 +136,103 @@ func TestSetStopZeroUsesSuggestedStop(t *testing.T) {
 	}
 }
 
+func TestStartScreenRunsInBackgroundAndReportsProgress(t *testing.T) {
+	dir := t.TempDir()
+	s := engine.DefaultSettings()
+	s.DataDir = dir
+	s.ScreenIncludeETFs = false
+	s.ScreenMinHistory = 120
+	s.ScreenMinListingDays = 60
+	s.ScreenMinAmount = 1_000_000
+	s.ScreenMaxVol = 1.0
+	s.ScreenMaxCorr = 1.0
+	if err := engine.SaveSettings(s); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	store, err := engine.OpenStore(dir)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	store.EnsureWatchlist(nil) // 清空自选池，测试只读本地缓存
+	seedRecentCache(t, dir, "600519")
+
+	m, err := NewMobile(dir)
+	if err != nil {
+		t.Fatalf("NewMobile: %v", err)
+	}
+
+	// 还没开始筛选时，轮询返回空闲状态而不是报错。
+	idleEnv := decodeEnvelope(t, m.ScreenPoll())
+	if !idleEnv.OK {
+		t.Fatalf("空闲轮询失败: %s", idleEnv.Message)
+	}
+	var idle struct {
+		Running  bool                  `json:"running"`
+		Finished bool                  `json:"finished"`
+		Progress engine.ScreenProgress `json:"progress"`
+	}
+	if err := json.Unmarshal(idleEnv.Data, &idle); err != nil {
+		t.Fatalf("decode idle poll: %v", err)
+	}
+	if idle.Running || idle.Finished || idle.Progress.Phase != "idle" {
+		t.Fatalf("空闲状态不对: %+v", idle)
+	}
+
+	startEnv := decodeEnvelope(t, m.StartScreen("600519", 100, 5, 10, false))
+	if !startEnv.OK {
+		t.Fatalf("StartScreen 失败: %s", startEnv.Message)
+	}
+	var started struct {
+		Started  bool                  `json:"started"`
+		Progress engine.ScreenProgress `json:"progress"`
+	}
+	if err := json.Unmarshal(startEnv.Data, &started); err != nil {
+		t.Fatalf("decode start: %v", err)
+	}
+	if !started.Started || !started.Progress.Running {
+		t.Fatalf("后台筛选应成功启动: %+v", started)
+	}
+
+	var final struct {
+		Running  bool                  `json:"running"`
+		Finished bool                  `json:"finished"`
+		Progress engine.ScreenProgress `json:"progress"`
+		Result   *engine.ScreenResult  `json:"result"`
+		Text     string                `json:"text"`
+		Error    string                `json:"error"`
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		// 筛选进行中必须还能调用其他桥接方法，不能被全局锁卡住。
+		if env := decodeEnvelope(t, m.LoadState()); !env.OK {
+			t.Fatalf("筛选期间 LoadState 被阻塞或失败: %s", env.Message)
+		}
+		env := decodeEnvelope(t, m.ScreenPoll())
+		if !env.OK {
+			t.Fatalf("ScreenPoll 失败: %s", env.Message)
+		}
+		if err := json.Unmarshal(env.Data, &final); err != nil {
+			t.Fatalf("decode poll: %v", err)
+		}
+		if final.Finished {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !final.Finished || final.Error != "" || final.Result == nil {
+		t.Fatalf("筛选未正常完成: %+v", final)
+	}
+	if len(final.Result.Passed) != 1 || final.Result.Passed[0].Symbol != "600519" {
+		t.Fatalf("后台筛选结果不对: %+v", final.Result.Passed)
+	}
+	if final.Progress.Percent < 100 || final.Progress.Phase != "done" || final.Running {
+		t.Fatalf("完成后的进度状态不对: %+v", final.Progress)
+	}
+	if final.Text == "" {
+		t.Fatal("完成后应返回筛选报告文本")
+	}
+}
+
 func TestUpdateSettingsAndCashBridge(t *testing.T) {
 	dir := t.TempDir()
 	m, err := NewMobile(dir)

@@ -15,6 +15,9 @@ struct ScreenView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     inputs
+                    if model.screenRunning, let progress = model.screenProgress {
+                        progressCard(progress)
+                    }
                     if let result = model.screenResult {
                         summary(result)
                         candidates(result)
@@ -27,7 +30,7 @@ struct ScreenView: View {
                             }
                         }
                         if !model.screenText.isEmpty { rawText }
-                    } else {
+                    } else if !model.screenRunning {
                         EmptyHint(icon: "line.3.horizontal.decrease.circle",
                                   title: "候选筛选",
                                   message: "从沪深300+中证500 或你给的代码里筛出趋势、流动性和相关性都合格的候选。筛选不是买入信号。")
@@ -58,18 +61,45 @@ struct ScreenView: View {
             }
             Toggle("强制刷新行情", isOn: $refresh)
             Button {
-                model.screenResult = nil
-                model.screenText = ""
                 model.runScreen(symbols: symbols, days: Int(days) ?? 250,
                                 top: Int(top) ?? 10, limit: Int(limit) ?? 0,
                                 refresh: refresh)
             } label: {
-                Label("开始筛选", systemImage: "play.fill")
+                Label(model.screenRunning ? "筛选进行中…" : "开始筛选",
+                      systemImage: model.screenRunning ? "hourglass" : "play.fill")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
+            .disabled(model.screenRunning)
             Text("留空时默认检查沪深300+中证500 成分（约 800 只）及常用 ETF 观察池，并自动过滤账户未开通的板块。首次筛选需下载日线，可能要几分钟，之后走本地缓存。筛选结果不构成推荐。")
                 .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func progressCard(_ progress: ScreenProgress) -> some View {
+        SectionCard(title: progress.label.isEmpty ? "筛选进度" : progress.label,
+                    subtitle: progress.total > 0 ? "\(progress.done)/\(progress.total)" : nil) {
+            if progress.total > 0 {
+                ProgressView(value: min(max(progress.percent / 100, 0), 1))
+                    .tint(Theme.accent)
+            } else {
+                ProgressView()
+                    .tint(Theme.accent)
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Text(progress.message)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if progress.total > 0 {
+                    Text("\(Int(progress.percent.rounded()))%")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                }
+            }
+            Text("筛选在 App 内后台执行，可关闭本页或切换标签继续其他操作；结果会在完成后保留。App 退到系统后台时会被暂停，回到前台后继续。")
+                .font(.caption2)
                 .foregroundStyle(.secondary)
         }
     }

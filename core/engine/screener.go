@@ -253,8 +253,54 @@ func amountText(value float64) string {
 	return fmt.Sprintf("%.0f", value)
 }
 
+// ScreenProgress 是候选筛选的进度快照，供 App 后台任务轮询显示进度条。
+type ScreenProgress struct {
+	Running bool    `json:"running"`
+	Phase   string  `json:"phase"`
+	Label   string  `json:"label"`
+	Message string  `json:"message"`
+	Done    int     `json:"done"`
+	Total   int     `json:"total"`
+	Percent float64 `json:"percent"`
+}
+
+type screenProgressEmitter struct {
+	mu sync.Mutex
+	fn func(ScreenProgress)
+}
+
+func (e *screenProgressEmitter) emit(phase, label, message string, done, total int, percent float64) {
+	if e == nil || e.fn == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.fn(ScreenProgress{
+		Running: true, Phase: phase, Label: label, Message: message,
+		Done: done, Total: total, Percent: percent,
+	})
+}
+
+func screenPercent(base, span float64, done, total int) float64 {
+	if total <= 0 || done <= 0 {
+		return base
+	}
+	ratio := float64(done) / float64(total)
+	if ratio > 1 {
+		ratio = 1
+	}
+	return math.Round((base+span*ratio)*10) / 10
+}
+
 // Screen 从沪深300+中证500 成分池或用户给定代码中筛选候选。
 func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
+	return d.ScreenWithProgress(opts, nil)
+}
+
+// ScreenWithProgress 与 Screen 相同，但会在加载日线与计算指标阶段回调进度。
+func (d *Desk) ScreenWithProgress(opts ScreenOptions, onProgress func(ScreenProgress)) (ScreenResult, error) {
+	reporter := &screenProgressEmitter{fn: onProgress}
+	reporter.emit("preparing", "准备筛选", "正在读取参数和股票池…", 0, 0, 1)
 	d.mu.Lock()
 	s := d.settings
 	watchlist := append([]Watch(nil), d.watchlist...)
@@ -285,6 +331,7 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 	label := "自定义代码"
 	notes := []string{}
 	if len(opts.Symbols) > 0 {
+		reporter.emit("universe", "准备代码", "正在整理你输入的代码…", 0, 0, 2)
 		for _, raw := range opts.Symbols {
 			symbol, ok := NormalizeSymbol(raw)
 			if !ok {
@@ -300,6 +347,7 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 			members = append(members, screenMember{Symbol: w.Symbol, Name: w.Name, Exchange: w.Exchange, Sector: w.Sector})
 		}
 	} else {
+		reporter.emit("universe", "加载股票池", "正在获取沪深300+中证500成分…", 0, 0, 2)
 		universe := loadScreenUniverse(s, opts.Refresh)
 		label = universe.Label
 		if universe.Note != "" {
@@ -343,56 +391,95 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 	result := ScreenResult{IndexLabel: label, Days: days, Checked: len(members), Notes: notes}
 	if len(members) == 0 {
 		result.Notes = append(result.Notes, "没有可筛选的代码。")
+		reporter.emit("done", "筛选完成", "没有可筛选的代码。", 0, 0, 100)
 		return result, nil
 	}
-	pool, _, poolErrors := LoadMarket(s, watchlist, nil, maxInt(days+30, 150), opts.Refresh, s.ScreenWorkers)
-	if len(poolErrors) > 0 {
-		result.Notes = append(result.Notes, "现有自选行情有缺失："+joinStr(poolErrors[:minInt(3, len(poolErrors))], "；"))
-	}
+
+	// 自选池（用于相关性计算）与候选日线合并成一个后台加载队列，
+	// 这样首次筛选大量下载时也能持续报告统一的完成进度。
 	watchSymbols := map[string]bool{}
 	poolNames := map[string]string{}
 	for _, w := range watchlist {
 		watchSymbols[w.Symbol] = true
 		poolNames[w.Symbol] = w.Name
 	}
+	type screenLoadJob struct {
+		symbol string
+		name   string
+		bars   int
+		pool   bool
+	}
+	poolBars := maxInt(days+30, 150)
+	historyBars := maxInt(750, days+30)
+	loadJobs := []screenLoadJob{}
+	for _, w := range watchlist {
+		loadJobs = append(loadJobs, screenLoadJob{symbol: w.Symbol, name: w.Name, bars: poolBars, pool: true})
+	}
+	for _, member := range members {
+		if watchSymbols[member.Symbol] {
+			continue
+		}
+		if allowed, _ := BoardAllowed(member.Symbol, member.Name, s); !allowed {
+			continue
+		}
+		loadJobs = append(loadJobs, screenLoadJob{symbol: member.Symbol, name: member.Name, bars: historyBars})
+	}
+	totalLoad := len(loadJobs)
+	if totalLoad > 0 {
+		reporter.emit("loading", "下载日线", fmt.Sprintf("准备加载 %d 只标的历史行情…", totalLoad), 0, totalLoad, screenPercent(5, 83, 0, totalLoad))
+	}
+	pool := map[string]*Frame{}
+	poolErrors := []string{}
 	frames := map[string]*Frame{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	jobs := make(chan screenMember)
+	jobs := make(chan screenLoadJob)
 	workers := maxInt(1, s.ScreenWorkers)
 	if len(members) > 200 && workers < 6 {
 		// 指数成分池较大，首次筛选要拉数百只日线；6 路并发通常仍在数据源容忍范围内。
 		workers = 6
 	}
-	historyBars := maxInt(750, days+30)
-	for i := 0; i < workers; i++ {
+	doneLoad := 0
+	for i := 0; i < workers && totalLoad > 0; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for member := range jobs {
-				if watchSymbols[member.Symbol] {
-					continue
+			for job := range jobs {
+				f, err := LoadHistory(s, job.symbol, job.bars, opts.Refresh)
+				mu.Lock()
+				if job.pool {
+					if err != nil || f == nil || f.Len() < 40 {
+						poolErrors = append(poolErrors, fmt.Sprintf("%s(%s) 行情获取失败", job.name, job.symbol))
+					} else {
+						pool[job.symbol] = f
+					}
+				} else if err == nil && f != nil {
+					frames[job.symbol] = f
 				}
-				if allowed, _ := BoardAllowed(member.Symbol, member.Name, s); !allowed {
-					continue
-				}
-				f, err := LoadHistory(s, member.Symbol, historyBars, opts.Refresh)
-				if err == nil && f != nil {
-					mu.Lock()
-					frames[member.Symbol] = f
-					mu.Unlock()
-				}
+				doneLoad++
+				current := doneLoad
+				// 在锁内按完成顺序发出进度，避免多个 worker 的完成回调乱序导致进度条回退。
+				reporter.emit("loading", "下载日线", fmt.Sprintf("正在加载 %d/%d 只标的历史行情…", current, totalLoad), current, totalLoad, screenPercent(5, 83, current, totalLoad))
+				mu.Unlock()
 			}
 		}()
 	}
-	for _, member := range members {
-		jobs <- member
+	for _, job := range loadJobs {
+		jobs <- job
 	}
 	close(jobs)
 	wg.Wait()
+	if len(poolErrors) > 0 {
+		result.Notes = append(result.Notes, "现有自选行情有缺失："+joinStr(poolErrors[:minInt(3, len(poolErrors))], "；"))
+	}
 
 	passed := []Candidate{}
-	for _, member := range members {
+	totalEval := len(members)
+	reporter.emit("evaluating", "计算指标", fmt.Sprintf("正在计算趋势、相关性与评分 0/%d…", totalEval), 0, totalEval, screenPercent(88, 10, 0, totalEval))
+	for idx, member := range members {
+		if idx > 0 {
+			reporter.emit("evaluating", "计算指标", fmt.Sprintf("正在计算趋势、相关性与评分 %d/%d…", idx, totalEval), idx, totalEval, screenPercent(88, 10, idx, totalEval))
+		}
 		if watchSymbols[member.Symbol] {
 			result.Rejected = append(result.Rejected, Rejected{Symbol: member.Symbol, Name: member.Name, Reason: "已在自选池"})
 			continue
@@ -468,6 +555,7 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 			Score: screenScore(metrics, corr, s), ListingDays: int(metrics["listing_days"]),
 		})
 	}
+	reporter.emit("evaluating", "计算指标", fmt.Sprintf("正在计算趋势、相关性与评分 %d/%d…", totalEval, totalEval), totalEval, totalEval, screenPercent(88, 10, totalEval, totalEval))
 	sort.SliceStable(passed, func(i, j int) bool { return passed[i].Score > passed[j].Score })
 	finalists := passed
 	if len(finalists) > maxInt(top*3, 20) {
@@ -508,6 +596,7 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 		for _, item := range accepted {
 			symbols = append(symbols, item.Symbol)
 		}
+		reporter.emit("events", "检查事件", fmt.Sprintf("正在检查 %d 只候选的事件风险…", len(symbols)), 0, len(symbols), 98)
 		events, note := LoadEventRisks(symbols, s)
 		if note != "" {
 			result.Notes = append(result.Notes, note)
@@ -527,12 +616,14 @@ func (d *Desk) Screen(opts ScreenOptions) (ScreenResult, error) {
 			kept = append(kept, item)
 		}
 		accepted = kept
+		reporter.emit("events", "检查事件", "事件风险检查完成。", len(symbols), len(symbols), 99)
 	}
 	sort.SliceStable(accepted, func(i, j int) bool { return accepted[i].Score > accepted[j].Score })
 	if len(accepted) > top {
 		accepted = accepted[:top]
 	}
 	result.Passed = accepted
+	reporter.emit("done", "筛选完成", fmt.Sprintf("通过 %d 只候选。", len(accepted)), totalEval, totalEval, 100)
 	return result, nil
 }
 

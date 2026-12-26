@@ -28,11 +28,15 @@ final class AppModel: ObservableObject {
     @Published var portfolioDashboardLoading = false
     @Published var screenResult: ScreenResult?
     @Published var screenText = ""
+    @Published var screenProgress: ScreenProgress?
+    @Published var screenRunning = false
     @Published var notificationsEnabled = false
     @Published var startupError: String?
     @Published var exportURL: URL?
 
     private var pollTimer: Timer?
+    private var screenPollTimer: Timer?
+    private var screenPollInFlight = false
     private var toastWorkItem: DispatchWorkItem?
     private var didInitialLoad = false
     private var shownRecovery = false
@@ -444,17 +448,76 @@ final class AppModel: ObservableObject {
     }
 
     func runScreen(symbols: String, days: Int, top: Int, limit: Int, refresh: Bool) {
-        guard let bridge else { return }
-        busy = true
+        guard let bridge, !screenRunning else { return }
+        screenRunning = true
+        screenResult = nil
+        screenText = ""
+        screenProgress = ScreenProgress(running: true, phase: "starting", label: "准备筛选",
+                                        message: "正在准备筛选…", done: 0, total: 0, percent: 1)
         DispatchQueue.global(qos: .userInitiated).async {
-            let raw = bridge.screen(symbols, days: days, top: top, limit: limit, refresh: refresh)
+            let raw = bridge.startScreen(symbols, days: days, top: top, limit: limit, refresh: refresh)
             DispatchQueue.main.async {
-                self.busy = false
                 do {
-                    let payload: ScreenPayload = try Bridge.decode(raw, as: ScreenPayload.self)
-                    self.screenResult = payload.result
-                    self.screenText = payload.text
+                    let payload: ScreenStartPayload = try Bridge.decode(raw, as: ScreenStartPayload.self)
+                    if let progress = payload.progress {
+                        self.screenProgress = progress
+                    }
+                    self.startScreenPolling()
                 } catch {
+                    self.screenRunning = false
+                    self.screenProgress = nil
+                    self.present(error)
+                }
+            }
+        }
+    }
+
+    // 筛选在 Go 后台任务里执行，这里只定时拉取进度，不占用全局 busy 遮罩。
+    private func startScreenPolling() {
+        if screenPollTimer == nil {
+            let timer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.pollScreenOnce() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            screenPollTimer = timer
+        }
+        pollScreenOnce()
+    }
+
+    private func stopScreenPolling() {
+        screenPollTimer?.invalidate()
+        screenPollTimer = nil
+        screenPollInFlight = false
+    }
+
+    private func pollScreenOnce() {
+        guard let bridge, screenRunning, !screenPollInFlight else { return }
+        screenPollInFlight = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let raw = bridge.screenPoll()
+            DispatchQueue.main.async {
+                self.screenPollInFlight = false
+                guard self.screenRunning else { return }
+                do {
+                    let state: ScreenPollPayload = try Bridge.decode(raw, as: ScreenPollPayload.self)
+                    if let progress = state.progress {
+                        self.screenProgress = progress
+                    }
+                    guard state.finished || !state.running else { return }
+                    self.screenRunning = false
+                    self.stopScreenPolling()
+                    if let message = state.error, !message.isEmpty {
+                        self.screenProgress = nil
+                        self.presentMessage(message)
+                    } else if let result = state.result {
+                        self.screenResult = result
+                        self.screenText = state.text ?? ""
+                        self.screenProgress = nil
+                    }
+                } catch {
+                    self.screenRunning = false
+                    self.stopScreenPolling()
+                    self.screenProgress = nil
                     self.present(error)
                 }
             }
