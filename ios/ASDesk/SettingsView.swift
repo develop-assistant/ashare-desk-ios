@@ -138,6 +138,7 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("通知响铃", isOn: $draft.notificationSound)
                     HStack {
                         Text("通知权限")
                         Spacer()
@@ -147,6 +148,8 @@ struct SettingsView: View {
                     Button("请求通知权限") { model.requestNotificationPermission() }
                 } header: {
                     Text("通知")
+                } footer: {
+                    Text("关闭响铃后，每日提醒和盘中告警仍会显示通知与 App 内弹窗，但不播放提示音；系统静音或专注模式仍可能静音。修改后点右上角“保存”生效。")
                 }
 
                 Section {
@@ -307,6 +310,7 @@ struct SettingsView: View {
             "allow_star": draft.allowStar,
             "reminder_enabled": draft.reminderEnabled,
             "reminder_time": draft.reminderTime,
+            "notification_sound": draft.notificationSound,
             "deepseek_key": draft.deepseekKey,
             "deepseek_model": draft.deepseekModel
         ]
@@ -428,6 +432,7 @@ private struct SettingsDraft {
     var allowStar = true
     var reminderEnabled = true
     var reminderTime = "15:35"
+    var notificationSound = true
     var deepseekKey = ""
     var deepseekModel = "deepseek-chat"
 
@@ -480,6 +485,7 @@ private struct SettingsDraft {
         allowStar = settings.allowStar
         reminderEnabled = settings.reminderEnabled
         reminderTime = settings.reminderTime
+        notificationSound = settings.notificationSound
         deepseekKey = settings.deepseekKey
         deepseekModel = settings.deepseekModel
     }

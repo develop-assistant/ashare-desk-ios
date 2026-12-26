@@ -58,6 +58,53 @@ func TestLegacyCommissionMigrates(t *testing.T) {
 	}
 }
 
+func TestNotificationSoundDefaultAndRoundTrip(t *testing.T) {
+	s := DefaultSettings()
+	if !s.NotificationSound {
+		t.Fatal("默认应开启通知响铃")
+	}
+	dir := t.TempDir()
+	s.DataDir = dir
+	if err := SaveSettings(s); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+	desk, err := NewDesk(dir)
+	if err != nil {
+		t.Fatalf("NewDesk: %v", err)
+	}
+	updated, err := desk.ApplySettingsJSON(`{"notification_sound":false}`)
+	if err != nil {
+		t.Fatalf("关闭响铃失败: %v", err)
+	}
+	if updated.NotificationSound {
+		t.Fatal("保存后应关闭响铃")
+	}
+	loaded, err := LoadSettings(dir)
+	if err != nil {
+		t.Fatalf("LoadSettings: %v", err)
+	}
+	if loaded.NotificationSound {
+		t.Fatal("重启后应保持关闭响铃")
+	}
+
+	// 旧版 settings.json 没有 notification_sound 字段时，应保持默认开启。
+	legacy := map[string]any{"capital": 123456}
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath(dir), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadSettings(dir)
+	if err != nil {
+		t.Fatalf("读取旧设置失败: %v", err)
+	}
+	if !got.NotificationSound {
+		t.Fatal("旧设置缺少字段时应默认开启响铃")
+	}
+}
+
 func TestNegativeCostsFallBackToDefaults(t *testing.T) {
 	s := DefaultSettings()
 	s.Commission = -0.001

@@ -72,6 +72,7 @@ struct Settings: Codable, Equatable {
     var autoEvents: Bool
     var reminderEnabled: Bool
     var reminderTime: String
+    var notificationSound: Bool
     var deepseekKey: String
     var deepseekBaseUrl: String
     var deepseekModel: String

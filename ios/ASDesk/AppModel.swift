@@ -59,6 +59,10 @@ final class AppModel: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: "asdesk.notification_permission_asked") }
     }
 
+    private var notificationSoundEnabled: Bool {
+        state?.settings.notificationSound ?? true
+    }
+
     init() {
         UNUserNotificationCenter.current().delegate = notificationDelegate
         var error: NSError?
@@ -720,7 +724,7 @@ final class AppModel: ObservableObject {
         let content = UNMutableNotificationContent()
         content.title = "A股操盘台"
         content.body = "该生成下一交易日计划了。先看风险，再看买点。"
-        content.sound = .default
+        content.sound = notificationSoundEnabled ? UNNotificationSound.default : nil
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
         center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
     }
@@ -747,7 +751,7 @@ final class AppModel: ObservableObject {
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
-            content.sound = .default
+            content.sound = notificationSoundEnabled ? UNNotificationSound.default : nil
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
             UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: "asdesk.intraday.\(UUID().uuidString)", content: content, trigger: trigger)

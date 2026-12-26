@@ -123,15 +123,16 @@ type Settings struct {
 	MinSample     int     `json:"min_sample"`
 
 	// App 行为
-	AutoPaper       bool   `json:"auto_paper"`
-	UseNews         bool   `json:"use_news"`
-	AutoEvents      bool   `json:"auto_events"`
-	ReminderEnabled bool   `json:"reminder_enabled"`
-	ReminderTime    string `json:"reminder_time"`
-	DeepSeekKey     string `json:"deepseek_key"`
-	DeepSeekBaseURL string `json:"deepseek_base_url"`
-	DeepSeekModel   string `json:"deepseek_model"`
-	DataDir         string `json:"data_dir"`
+	AutoPaper         bool   `json:"auto_paper"`
+	UseNews           bool   `json:"use_news"`
+	AutoEvents        bool   `json:"auto_events"`
+	ReminderEnabled   bool   `json:"reminder_enabled"`
+	ReminderTime      string `json:"reminder_time"`
+	NotificationSound bool   `json:"notification_sound"`
+	DeepSeekKey       string `json:"deepseek_key"`
+	DeepSeekBaseURL   string `json:"deepseek_base_url"`
+	DeepSeekModel     string `json:"deepseek_model"`
+	DataDir           string `json:"data_dir"`
 }
 
 // DefaultSettings 与 Python settings.py 默认值保持一致。
@@ -216,13 +217,14 @@ func DefaultSettings() Settings {
 		Slippage:      0.0005,
 		MinSample:     8,
 
-		AutoPaper:       true,
-		UseNews:         true,
-		AutoEvents:      true,
-		ReminderEnabled: true,
-		ReminderTime:    "15:35",
-		DeepSeekBaseURL: "https://api.deepseek.com/v1",
-		DeepSeekModel:   "deepseek-chat",
+		AutoPaper:         true,
+		UseNews:           true,
+		AutoEvents:        true,
+		ReminderEnabled:   true,
+		ReminderTime:      "15:35",
+		NotificationSound: true,
+		DeepSeekBaseURL:   "https://api.deepseek.com/v1",
+		DeepSeekModel:     "deepseek-chat",
 	}
 }
 
@@ -243,7 +245,7 @@ func LoadSettings(dir string) (Settings, error) {
 		// 设置损坏时先尝试备份，再退回默认值；不要因为一份坏 JSON 让 App 起不来。
 		corrupt := settingsPath(dir) + ".corrupt-" + time.Now().Format("20060102-150405")
 		if bak, berr := os.ReadFile(settingsPath(dir) + ".bak"); berr == nil {
-			var restored Settings
+			restored := DefaultSettings()
 			if json.Unmarshal(bak, &restored) == nil {
 				// 先把坏文件挪走，避免 SaveSettings 又把坏内容备份覆盖掉好备份。
 				_ = os.Rename(settingsPath(dir), corrupt)
