@@ -15,7 +15,7 @@ struct IntradayView: View {
                         alerts(result)
                         quotes(result)
                         SectionCard(title: "说明") {
-                            Text("盘中风控只提醒，不自动下单。T+0 标的当日可手动处理，T+1 当天买入不可卖；止损仍按收盘价确认、次日开盘执行，要触线即走请在券商挂条件单。同样的告警每天只发一次。")
+                            Text("盘中风控只提醒，不自动下单。App 在前台时交易时段每 30 秒自动检查，回到前台立即检查；新告警会发系统通知并弹窗提醒。T+0 标的当日可手动处理，T+1 当天买入不可卖；止损仍按收盘价确认、次日开盘执行，要触线即走请在券商挂条件单。同样的告警每天只发一次。App 退到后台后轮询停止。")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -98,7 +98,7 @@ struct IntradayView: View {
                 ForEach(items) { alert in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
-                            Pill(text: alertKind(alert.kind), color: alertColor(alert.kind))
+                            Pill(text: alert.kindLabel, color: alertColor(alert.kind))
                             if let riskClass = alert.riskClass, !riskClass.isEmpty {
                                 Pill(text: alert.t0 == true ? "T+0" : "T+1", color: alert.t0 == true ? Theme.accent : .secondary)
                             }
@@ -139,21 +139,6 @@ struct IntradayView: View {
                     }
                 }
             }
-        }
-    }
-
-    private func alertKind(_ kind: String) -> String {
-        switch kind {
-        case "stop": return "止损"
-        case "limit_down_stop": return "跌停止损"
-        case "near_stop": return "接近止损"
-        case "target": return "目标"
-        case "buy_gap": return "放弃追高"
-        case "buy_limit_up": return "涨停不追"
-        case "sell_limit_down": return "跌停排队"
-        case "sell_stop": return "卖单止损"
-        case "t0_profit_trail": return "利润保护"
-        default: return kind
         }
     }
 

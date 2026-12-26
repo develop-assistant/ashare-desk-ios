@@ -723,6 +723,38 @@ struct IntradayAlert: Codable, Identifiable {
     var id: String { "\(kind)-\(symbol)" }
 }
 
+extension IntradayAlert {
+    var kindLabel: String {
+        switch kind {
+        case "stop": return "止损"
+        case "limit_down_stop": return "跌停止损"
+        case "near_stop": return "接近止损"
+        case "target": return "目标"
+        case "buy_gap": return "放弃追高"
+        case "buy_limit_up": return "涨停不追"
+        case "sell_limit_down": return "跌停排队"
+        case "sell_stop": return "卖单止损"
+        case "t0_profit_trail": return "利润保护"
+        default: return kind
+        }
+    }
+
+    // 通知排序：止损/跌停/卖单止损优先，其次 T+0 利润保护、接近止损与目标。
+    var noticePriority: Int {
+        switch kind {
+        case "limit_down_stop": return 100
+        case "stop": return 95
+        case "sell_stop": return 90
+        case "t0_profit_trail": return 85
+        case "near_stop": return 80
+        case "sell_limit_down": return 75
+        case "target": return 70
+        case "buy_gap", "buy_limit_up": return 50
+        default: return 40
+        }
+    }
+}
+
 struct IntradayResult: Codable {
     var generatedAt: String
     var quotes: [String: Quote]?

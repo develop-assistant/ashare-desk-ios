@@ -125,7 +125,7 @@ struct SettingsView: View {
                 } header: {
                     Text("自动化")
                 } footer: {
-                    Text("App 不常驻后台。提醒只负责叫你打开 App；检查仍在打开后手动或前台定时完成。")
+                    Text("App 不常驻后台。每日本地提醒负责叫你打开 App；App 在前台时交易时段每 30 秒自动检查，新告警会同时发系统通知和 App 内弹窗。")
                 }
 
                 Section {

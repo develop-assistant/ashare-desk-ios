@@ -9,6 +9,15 @@ struct AppAlert: Identifiable {
     let message: String
 }
 
+// App 在前台时也允许本地通知显示横幅并响铃；否则系统会静默前台通知。
+final class AppNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     // gomobile 生成的名字由「-prefix + Go 包名 + Go 类型名」组成：
@@ -34,7 +43,10 @@ final class AppModel: ObservableObject {
     @Published var startupError: String?
     @Published var exportURL: URL?
 
+    private let notificationDelegate = AppNotificationDelegate()
     private var pollTimer: Timer?
+    private var intradayCheckInFlight = false
+    private var lastIntradayCheck = Date.distantPast
     private var screenPollTimer: Timer?
     private var screenPollInFlight = false
     private var toastWorkItem: DispatchWorkItem?
@@ -42,7 +54,13 @@ final class AppModel: ObservableObject {
     private var shownRecovery = false
     private var lastAutoRefresh = Date.distantPast
 
+    private var notificationPermissionAsked: Bool {
+        get { UserDefaults.standard.bool(forKey: "asdesk.notification_permission_asked") }
+        set { UserDefaults.standard.set(newValue, forKey: "asdesk.notification_permission_asked") }
+    }
+
     init() {
+        UNUserNotificationCenter.current().delegate = notificationDelegate
         var error: NSError?
         if let bridge = ASMobileNewMobile(Bridge.appDataDirectory(), &error) {
             self.bridge = bridge
@@ -74,6 +92,7 @@ final class AppModel: ObservableObject {
                     if !self.didInitialLoad {
                         self.didInitialLoad = true
                         self.autoRefreshIfNeeded()
+                        self.intradayTick()
                     }
                 } catch {
                     self.present(error)
@@ -527,17 +546,20 @@ final class AppModel: ObservableObject {
     // MARK: - 盘中
 
     func checkIntraday(force: Bool, notify: Bool = true, showProgress: Bool = true, auction: Bool = false) {
-        guard let bridge else { return }
+        guard let bridge, !intradayCheckInFlight else { return }
+        intradayCheckInFlight = true
+        lastIntradayCheck = Date()
         if showProgress { busy = true }
         DispatchQueue.global(qos: .userInitiated).async {
             let raw = bridge.intraday(auction, mock: false, force: force, noDedup: false)
             DispatchQueue.main.async {
+                self.intradayCheckInFlight = false
                 if showProgress { self.busy = false }
                 do {
                     let result: IntradayResult = try Bridge.decode(raw, as: IntradayResult.self)
                     self.intraday = result
                     if notify && result.needsNotice {
-                        self.postLocalAlert(result)
+                        self.deliverIntradayNotice(result)
                     }
                     if showProgress && result.skipped {
                         self.toast(result.reason)
@@ -553,14 +575,37 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // 仅在北京时间交易时段内做前台轮询；其它时段不联网，也不覆盖上一次盘中结果。
+    func intradayTick() {
+        guard !busy, state != nil, !intradayCheckInFlight else { return }
+        guard Self.isMarketSessionNow() else { return }
+        // 首次进入、回到前台时立即检查；定时器触发和前后台切换重叠时做 8 秒节流。
+        guard Date().timeIntervalSince(lastIntradayCheck) >= 8 else { return }
+        checkIntraday(force: false, notify: true, showProgress: false)
+    }
+
+    private static func isMarketSessionNow() -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        let now = Date()
+        let weekday = calendar.component(.weekday, from: now)
+        guard weekday != 1, weekday != 7 else { return false }
+        let parts = calendar.dateComponents([.hour, .minute], from: now)
+        let minutes = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+        return (minutes >= 9 * 60 + 15 && minutes <= 11 * 60 + 30) ||
+            (minutes >= 13 * 60 && minutes <= 15 * 60)
+    }
+
     func startPolling() {
-        guard pollTimer == nil else { return }
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 90, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, !self.busy, self.state != nil else { return }
-                self.checkIntraday(force: false, notify: true, showProgress: false)
+        if pollTimer == nil {
+            // 交易时段每 30 秒检查一次；非交易时段 intradayTick 直接跳过，不联网。
+            let timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.intradayTick() }
             }
+            RunLoop.main.add(timer, forMode: .common)
+            pollTimer = timer
         }
+        intradayTick()
     }
 
     func stopPolling() {
@@ -626,25 +671,35 @@ final class AppModel: ObservableObject {
 
     func configureNotifications() {
         let center = UNUserNotificationCenter.current()
+        center.delegate = notificationDelegate
         center.getNotificationSettings { settings in
             DispatchQueue.main.async {
-                self.notificationsEnabled = settings.authorizationStatus == .authorized ||
-                    settings.authorizationStatus == .provisional
+                let status = settings.authorizationStatus
+                self.notificationsEnabled = status == .authorized || status == .provisional || status == .ephemeral
+                if status == .notDetermined && !self.notificationPermissionAsked {
+                    self.notificationPermissionAsked = true
+                    self.requestNotificationAuthorization(userInitiated: false)
+                }
             }
         }
         scheduleReminder()
     }
 
     func requestNotificationPermission() {
+        notificationPermissionAsked = true
+        requestNotificationAuthorization(userInitiated: true)
+    }
+
+    private func requestNotificationAuthorization(userInitiated: Bool) {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { granted, error in
             DispatchQueue.main.async {
                 self.notificationsEnabled = granted
                 if let error {
-                    self.present(error)
+                    if userInitiated { self.present(error) }
                 } else if granted {
                     self.scheduleReminder()
-                    self.toast("通知已开启")
-                } else {
+                    if userInitiated { self.toast("通知已开启") }
+                } else if userInitiated {
                     self.presentMessage("通知权限被拒绝，可在系统设置中重新开启")
                 }
             }
@@ -670,16 +725,36 @@ final class AppModel: ObservableObject {
         center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
     }
 
-    private func postLocalAlert(_ result: IntradayResult) {
-        guard notificationsEnabled else { return }
-        let content = UNMutableNotificationContent()
-        content.title = "盘中风控"
-        content.body = (result.fresh ?? []).first?.message ?? result.text
-        content.sound = .default
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
-        UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: "asdesk.intraday.\(UUID().uuidString)", content: content, trigger: trigger)
-        )
+    // 汇总本次新告警：高价值优先、最多展示 3 条；系统通知和 App 内弹窗都会发。
+    private func deliverIntradayNotice(_ result: IntradayResult) {
+        let fresh = (result.fresh ?? []).sorted { $0.noticePriority > $1.noticePriority }
+        let checklist = result.checklist ?? []
+        let title: String
+        let body: String
+        if !fresh.isEmpty {
+            title = fresh.count > 1 ? "盘中风控 · \(fresh.count) 条" : "盘中风控"
+            let lines = fresh.prefix(3).map { "【\($0.kindLabel)】\($0.name) \($0.symbol)：\($0.message)" }
+            body = lines.joined(separator: "\n") + (fresh.count > 3 ? "\n…还有 \(fresh.count - 3) 条，请打开 App 查看" : "")
+        } else if !checklist.isEmpty {
+            title = "9:25 集合竞价清单"
+            let lines = Array(checklist.prefix(3))
+            body = lines.joined(separator: "\n") + (checklist.count > 3 ? "\n…还有 \(checklist.count - 3) 条" : "")
+        } else {
+            title = "盘中风控"
+            body = result.text
+        }
+        if notificationsEnabled {
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+            UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: "asdesk.intraday.\(UUID().uuidString)", content: content, trigger: trigger)
+            )
+        }
+        // 即使通知权限没开，App 前台也会弹窗，避免高价值告警被静默吞掉。
+        banner = AppAlert(title: title, message: body)
     }
 
     // MARK: - 提示
