@@ -598,31 +598,82 @@ func TestScanIdempotentWhenRepeatedSameDay(t *testing.T) {
 	}
 }
 
-func TestTimeStopCooldownBlocksSamePriceReentry(t *testing.T) {
+func testWeekdayCalendar(start string, n int) (TradingCalendar, []string) {
+	day, _ := ParseDate(start)
+	cal := TradingCalendar{Dates: map[string]bool{}}
+	days := make([]string, 0, n)
+	for len(days) < n {
+		if day.Weekday() != time.Saturday && day.Weekday() != time.Sunday {
+			key := DateText(day)
+			cal.Dates[key] = true
+			if cal.First == "" || key < cal.First {
+				cal.First = key
+			}
+			if key > cal.Last {
+				cal.Last = key
+			}
+			days = append(days, key)
+		}
+		day = day.AddDate(0, 0, 1)
+	}
+	return cal, days
+}
+
+func volumeRatioFrame(symbol string, ratio float64) *Frame {
+	f := NewFrame(symbol)
+	f.Dates = append(f.Dates, time.Date(2026, 12, 31, 0, 0, 0, 0, time.Local))
+	f.Close = append(f.Close, 57.0)
+	f.Ind["VOL_RATIO"] = []float64{ratio}
+	return f
+}
+
+func TestTimeStopReentryGateUsesFailureZoneAndBreakoutEvidence(t *testing.T) {
 	s := DefaultSettings()
 	s.DataDir = t.TempDir()
-	cal := TradingCalendar{Dates: map[string]bool{
-		"2026-12-23": true, "2026-12-24": true, "2026-12-25": true,
-		"2026-12-28": true, "2026-12-29": true, "2026-12-30": true, "2026-12-31": true,
-	}, First: "2026-12-23", Last: "2026-12-31"}
+	cal, days := testWeekdayCalendar("2026-12-24", 18)
 	lastSells := lastSellBySymbol([]Trade{{
-		ID: 1, TS: "2026-12-23", Symbol: "601318", Name: "中国平安",
+		ID: 1, TS: days[0], Symbol: "601318", Name: "中国平安",
 		Side: "SELL", Price: 54.56, Qty: 100, Strategy: "swing",
-		Note: "持有12个交易日仍无明显盈利，时间止损",
+		ExitKind: "time", ExitATR: 1.0,
+		Note: "时间止损",
 	}})
-
+	// 失败区间 = 54.56 ± max(ATR 1.0, 3% = 1.64) = [52.92, 56.20]。
 	swingSig := Signal{Symbol: "601318", Name: "中国平安", Strategy: "swing", Price: 55.00}
-	// 12-29 距 12-23 仅 4 个交易日（12-24,25,28,29）且价格相差 < 3%，应拦截。
-	if reason := timeStopCooldownReason(lastSells, cal, "601318", "2026-12-29", swingSig); reason == "" {
-		t.Fatal("时间止损后 4 个交易日内在原价附近再次触发 swing 应被冷却拦截")
+	// 卖出后第 5 个交易日仍在原价附近：拦截（旧补丁在这一天已经过期）。
+	if gate := timeStopReentryGate(lastSells, cal, days[5], "601318", swingSig, nil, s); !gate.Blocked {
+		t.Fatalf("时间止损后第 5 个交易日同区间 swing 应被拦截: %+v", gate)
 	}
-	// 12-30 满 5 个交易日，允许重新评估。
-	if reason := timeStopCooldownReason(lastSells, cal, "601318", "2026-12-30", swingSig); reason != "" {
-		t.Fatalf("满 5 个交易日后应解除时间止损冷却: %s", reason)
+	// 观察窗口最后一天仍拦截。
+	if gate := timeStopReentryGate(lastSells, cal, days[15], "601318", swingSig, nil, s); !gate.Blocked {
+		t.Fatalf("观察窗口内同区间 swing 应被拦截: %+v", gate)
 	}
-	// 若已演化为趋势突破 trend，即使在 5 个交易日内也不拦截。
-	trendSig := Signal{Symbol: "601318", Name: "中国平安", Strategy: "trend", Price: 55.00}
-	if reason := timeStopCooldownReason(lastSells, cal, "601318", "2026-12-29", trendSig); reason != "" {
-		t.Fatalf("真实趋势突破不应被时间止损冷却拦截: %s", reason)
+	// 超过观察窗口后恢复正常评估。
+	if gate := timeStopReentryGate(lastSells, cal, days[16], "601318", swingSig, nil, s); gate.Blocked || gate.Strict {
+		t.Fatalf("超过观察窗口后不应继续拦截: %+v", gate)
+	}
+	// trend 在失败区间内也不能无条件豁免。
+	trendInZone := Signal{Symbol: "601318", Name: "中国平安", Strategy: "trend", Price: 55.00}
+	if gate := timeStopReentryGate(lastSells, cal, days[5], "601318", trendInZone, volumeRatioFrame("601318", 1.5), s); !gate.Blocked {
+		t.Fatalf("失败区间内的 trend 仍应拦截: %+v", gate)
+	}
+	// 站上失败区间上沿但量能不足：拦截。
+	trendBreakout := Signal{Symbol: "601318", Name: "中国平安", Strategy: "trend", Price: 57.00}
+	if gate := timeStopReentryGate(lastSells, cal, days[5], "601318", trendBreakout, volumeRatioFrame("601318", 1.0), s); !gate.Blocked {
+		t.Fatalf("突破但量比不足应拦截: %+v", gate)
+	}
+	// 非趋势策略即便价格站上区间也不放行。
+	swingAbove := Signal{Symbol: "601318", Name: "中国平安", Strategy: "swing", Price: 57.00}
+	if gate := timeStopReentryGate(lastSells, cal, days[5], "601318", swingAbove, volumeRatioFrame("601318", 1.5), s); !gate.Blocked {
+		t.Fatalf("非趋势突破不应放行: %+v", gate)
+	}
+	// 放量趋势突破：允许，但标记严格模式（半仓 + 更高 EV）。
+	gate := timeStopReentryGate(lastSells, cal, days[5], "601318", trendBreakout, volumeRatioFrame("601318", 1.5), s)
+	if gate.Blocked || !gate.Strict {
+		t.Fatalf("放量趋势突破应进入严格再入场: %+v", gate)
+	}
+	// 已跌破失败区间下沿：按普通规则重新评估，不再算同价重买。
+	belowZone := Signal{Symbol: "601318", Name: "中国平安", Strategy: "swing", Price: 52.50}
+	if gate := timeStopReentryGate(lastSells, cal, days[5], "601318", belowZone, nil, s); gate.Blocked || gate.Strict {
+		t.Fatalf("跌离失败区间后应按普通规则评估: %+v", gate)
 	}
 }

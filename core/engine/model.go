@@ -37,6 +37,10 @@ type Signal struct {
 	Reason   string  `json:"reason"`
 	Sector   string  `json:"sector"`
 	Sleeve   string  `json:"sleeve,omitempty"`
+
+	// 仅内核使用：时间止损后首次再入场的额外约束，不序列化给界面。
+	reentryHalf    bool
+	reentryEVBonus float64
 }
 
 // Order 一张计划单。只描述“如果开盘条件满足该怎么做”，不是券商委托。
@@ -104,6 +108,24 @@ type Trade struct {
 	Pnl      *float64 `json:"pnl"`
 	Strategy string   `json:"strategy"`
 	Note     string   `json:"note"`
+
+	// 卖出时的结构化退出信息，用于时间止损后的再入场约束，避免依赖中文备注。
+	ExitKind   string  `json:"exit_kind,omitempty"`
+	ExitReason string  `json:"exit_reason,omitempty"`
+	EntryPrice float64 `json:"entry_price,omitempty"`
+	ExitATR    float64 `json:"exit_atr,omitempty"`
+	HoldHigh   float64 `json:"hold_high,omitempty"`
+	HeldDays   int     `json:"held_days,omitempty"`
+}
+
+// TradeExitMeta 卖出一笔时写入的结构化退出上下文。
+type TradeExitMeta struct {
+	ExitKind   string
+	ExitReason string
+	EntryPrice float64
+	ExitATR    float64
+	HoldHigh   float64
+	HeldDays   int
 }
 
 // PendingOrder 本地模拟挂单（不是券商委托）。

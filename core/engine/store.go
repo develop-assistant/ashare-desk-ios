@@ -535,15 +535,30 @@ func (s *Store) AddTrade(ts, symbol, name, side string, price float64, qty int,
 // AddTradeWithTax 记录一笔成交，并单独保存卖出时补扣的股息税。
 func (s *Store) AddTradeWithTax(ts, symbol, name, side string, price float64, qty int,
 	fee, tax float64, pnl *float64, strategy, note string) Trade {
+	return s.addTrade(Trade{
+		TS: ts, Symbol: symbol, Name: name, Side: side, Price: price, Qty: qty,
+		Fee: fee, Tax: tax, Pnl: pnl, Strategy: strategy, Note: note,
+	})
+}
+
+// AddSellTrade 记录一笔带有结构化退出上下文的卖出，用于时间止损后的再入场约束。
+func (s *Store) AddSellTrade(ts, symbol, name string, price float64, qty int,
+	fee, tax float64, pnl *float64, strategy, note string, meta TradeExitMeta) Trade {
+	return s.addTrade(Trade{
+		TS: ts, Symbol: symbol, Name: name, Side: "SELL", Price: price, Qty: qty,
+		Fee: fee, Tax: tax, Pnl: pnl, Strategy: strategy, Note: note,
+		ExitKind: meta.ExitKind, ExitReason: meta.ExitReason, EntryPrice: meta.EntryPrice,
+		ExitATR: meta.ExitATR, HoldHigh: meta.HoldHigh, HeldDays: meta.HeldDays,
+	})
+}
+
+func (s *Store) addTrade(item Trade) Trade {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state.NextTradeID <= 0 {
 		s.state.NextTradeID = 1
 	}
-	item := Trade{
-		ID: s.state.NextTradeID, TS: ts, Symbol: symbol, Name: name, Side: side,
-		Price: price, Qty: qty, Fee: fee, Tax: tax, Pnl: pnl, Strategy: strategy, Note: note,
-	}
+	item.ID = s.state.NextTradeID
 	s.state.NextTradeID++
 	s.state.Trades = append(s.state.Trades, item)
 	_ = s.saveLocked()

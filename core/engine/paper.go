@@ -69,7 +69,7 @@ func FillPendingOrders(store *Store, frames map[string]*Frame, s Settings) []str
 		if strings.ToUpper(order.Side) == "BUY" {
 			status, message = fillBuy(store, order, bar, s, &account, listingDays)
 		} else {
-			status, message = fillSell(store, order, bar, s, &account, listingDays)
+			status, message = fillSell(store, order, bar, frame, s, &account, listingDays)
 		}
 		switch status {
 		case "filled":
@@ -143,11 +143,12 @@ func fillBuy(store *Store, order PendingOrder, bar fillBar, s Settings, account 
 	return "filled", fmt.Sprintf("%s(%s) 买入 %d股 @ %.2f", order.Name, order.Symbol, qty, price)
 }
 
-func fillSell(store *Store, order PendingOrder, bar fillBar, s Settings, account *Account, listingDays int) (string, string) {
+func fillSell(store *Store, order PendingOrder, bar fillBar, frame *Frame, s Settings, account *Account, listingDays int) (string, string) {
 	pos, ok := store.Position(order.Symbol)
 	if !ok {
 		return "cancel", fmt.Sprintf("%s(%s) 账上已无持仓，模拟盘取消", order.Name, order.Symbol)
 	}
+	meta := exitMetaForPosition(pos, frame, bar.Date, order.ExitKind, order.Reason)
 	if !CanSellOn(pos, bar.Date) {
 		return "keep", fmt.Sprintf("%s(%s) T+1 未到，模拟盘继续排队", order.Name, order.Symbol)
 	}
@@ -202,8 +203,8 @@ func fillSell(store *Store, order PendingOrder, bar fillBar, s Settings, account
 	if taxNote != "" {
 		note += "；" + taxNote
 	}
-	store.AddTradeWithTax(bar.Date, order.Symbol, order.Name, "SELL", round4(price), qty,
-		round2(fee), round2(tax), floatPtr(round2(pnl)), strategy, note)
+	store.AddSellTrade(bar.Date, order.Symbol, order.Name, round4(price), qty,
+		round2(fee), round2(tax), floatPtr(round2(pnl)), strategy, note, meta)
 	return "filled", fmt.Sprintf("%s(%s) 卖出 %d股 @ %.2f", order.Name, order.Symbol, qty, price)
 }
 

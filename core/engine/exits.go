@@ -8,6 +8,10 @@ import (
 )
 
 func barsHeld(f *Frame, openedOn string) int {
+	return barsHeldThrough(f, openedOn, "")
+}
+
+func barsHeldThrough(f *Frame, openedOn, throughDate string) int {
 	if openedOn == "" || f == nil || f.Len() == 0 {
 		return 0
 	}
@@ -15,13 +19,97 @@ func barsHeld(f *Frame, openedOn string) int {
 	if !ok {
 		return 0
 	}
+	through, hasThrough := time.Time{}, false
+	if throughDate != "" {
+		if t, ok := ParseDate(throughDate); ok {
+			through, hasThrough = dateOnly(t), true
+		}
+	}
 	count := 0
 	for _, d := range f.Dates {
-		if dateOnly(d).After(dateOnly(opened)) {
+		day := dateOnly(d)
+		if day.After(dateOnly(opened)) && (!hasThrough || !day.After(through)) {
 			count++
 		}
 	}
 	return count
+}
+
+// maxHighSince 返回从开仓日（含）到 throughDate（含）之间的最高价。
+// throughDate 为空表示取到行情最后一根；开仓日当天按开盘成交，盘中高点计入持仓期进展。
+func maxHighSince(f *Frame, openedOn, throughDate string) float64 {
+	if openedOn == "" || f == nil || f.Len() == 0 {
+		return 0
+	}
+	opened, ok := ParseDate(openedOn)
+	if !ok {
+		return 0
+	}
+	opened = dateOnly(opened)
+	through, hasThrough := time.Time{}, false
+	if throughDate != "" {
+		if t, ok := ParseDate(throughDate); ok {
+			through, hasThrough = dateOnly(t), true
+		}
+	}
+	best := 0.0
+	for i, d := range f.Dates {
+		day := dateOnly(d)
+		if day.Before(opened) || (hasThrough && day.After(through)) {
+			continue
+		}
+		high := f.High[i]
+		if !Valid(high) || high <= 0 {
+			high = f.Close[i]
+		}
+		if high > best {
+			best = high
+		}
+	}
+	return best
+}
+
+// exitMetaForPosition 记录卖出时的退出原因、开仓价、ATR 与持仓期间最高价，
+// 供时间止损后的再入场判断使用，避免未来依赖中文备注识别。
+func exitMetaForPosition(pos Position, f *Frame, date, exitKind, exitReason string) TradeExitMeta {
+	if exitKind == "" && strings.Contains(exitReason, "时间止损") {
+		exitKind = "time"
+	}
+	entry := pos.EntryPrice
+	if entry <= 0 {
+		entry = pos.AvgCost
+	}
+	atr := 0.0
+	if f != nil && f.Len() > 0 {
+		idx := f.Len() - 1
+		if date != "" {
+			if through, ok := ParseDate(date); ok {
+				through = dateOnly(through)
+				idx = -1
+				for i, d := range f.Dates {
+					if !dateOnly(d).After(through) {
+						idx = i
+					}
+				}
+			}
+		}
+		if idx >= 0 {
+			atr = f.At("ATR14", idx)
+			if !Valid(atr) || atr <= 0 {
+				if price := f.Close[idx]; Valid(price) && price > 0 {
+					atr = price * 0.02
+				}
+			}
+		}
+	}
+	return TradeExitMeta{
+		ExitKind:   exitKind,
+		ExitReason: exitReason,
+		EntryPrice: entry,
+		ExitATR:    atr,
+		HoldHigh:   maxHighSince(f, pos.OpenedOn, date),
+		HeldDays:   barsHeldThrough(f, pos.OpenedOn, date),
+	}
 }
 
 // TightenStops 目标减仓之后止损只上移，用收盘价减 2.5 倍 ATR。
@@ -126,8 +214,23 @@ func PlanExits(frames map[string]*Frame, positions []Position, s Settings) []Ord
 		case "etf_trend":
 			timeStopDays = maxInt(s.TimeStopDays+10, 22)
 		}
-		if !pos.HalfTaken && held >= timeStopDays && price < pos.EntryPrice*(1+s.TimeStopMinProfit) {
-			full.Reason = fmt.Sprintf("持有%d个交易日仍无明显盈利，时间止损", held)
+		entry := pos.EntryPrice
+		if entry <= 0 {
+			entry = pos.AvgCost
+		}
+		mfe := 0.0
+		if entry > 0 {
+			if high := maxHighSince(f, pos.OpenedOn, ""); high > 0 {
+				mfe = high/entry - 1
+			}
+		}
+		// 时间止损只处理“持有到期仍毫无进展”的仓位：不仅现价没到目标浮盈，
+		// 持仓期间最高价也从未达到阈值。若期间走出过浮盈又回落，交给止损/趋势规则处理，
+		// 避免把正常震荡误判成时间止损、随后又在同价反复买回。
+		if !pos.HalfTaken && entry > 0 && held >= timeStopDays &&
+			price < entry*(1+s.TimeStopMinProfit) && mfe < s.TimeStopMinProfit {
+			full.Reason = fmt.Sprintf("持有%d个交易日仍无明显进展（最高浮盈 %.1f%% 未达 %.1f%%），时间止损",
+				held, mfe*100, s.TimeStopMinProfit*100)
 			full.ExitKind = "time"
 			orders = append(orders, full)
 			continue

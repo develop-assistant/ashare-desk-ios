@@ -259,8 +259,17 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 			blocked = append(blocked, label+" "+reason)
 			continue
 		}
-		if ev < s.MinEV {
-			blocked = append(blocked, label+" 赢面 "+itoa(int(math.Round(ev)))+" 低于 "+itoa(int(math.Round(s.MinEV))))
+		minEV := s.MinEV
+		if sig.reentryEVBonus > 0 {
+			minEV += sig.reentryEVBonus
+		}
+		if ev < minEV {
+			reason := label + " 赢面 " + itoa(int(math.Round(ev))) + " 低于 " + itoa(int(math.Round(minEV)))
+			if sig.reentryEVBonus > 0 {
+				reason = label + " 时间止损后再入场要求更高赢面：当前 " +
+					itoa(int(math.Round(ev))) + " 低于 " + itoa(int(math.Round(minEV)))
+			}
+			blocked = append(blocked, reason)
 			continue
 		}
 		sectorKey := sig.Sector
@@ -284,6 +293,9 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 		if hasStat {
 			scale *= stat.Scale
 		}
+		if sig.reentryHalf {
+			scale *= timeStopReentryHalfScale
+		}
 		frac := riskFraction(ev, s, sig.Strategy, market.Trend)
 		order, sizeReason := SizeOrder(sig, equity, account.Cash-reserved, s, scale, &frac)
 		if order == nil {
@@ -292,6 +304,14 @@ func SelectEntries(signals []Signal, frames map[string]*Frame, positions []Posit
 		}
 		if hasStat && stat.Cooled() {
 			order.RiskNote = stat.Reason
+		}
+		if sig.reentryHalf {
+			reentryNote := fmt.Sprintf("时间止损后首次再入场只用 %.0f%% 仓位，且要求更高赢面", timeStopReentryHalfScale*100)
+			if order.RiskNote != "" {
+				order.RiskNote += "；" + reentryNote
+			} else {
+				order.RiskNote = reentryNote
+			}
 		}
 		notional := float64(order.Qty) * order.RefPrice
 		if equity > 0 && (gross+notional)/equity > s.MaxGross {

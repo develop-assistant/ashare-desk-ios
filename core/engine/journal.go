@@ -287,6 +287,7 @@ func recordSell(store *Store, s Settings, watchlist []Watch, m []string, today s
 	if !ok {
 		return false, "账上没有 " + w.Name
 	}
+	posBefore := pos
 	if !CanSellOn(pos, today) {
 		return false, fmt.Sprintf("%s 是今天买入的，A股 T+1，今天不能卖；跨境/债券/黄金等 T+0 基金除外", w.Name)
 	}
@@ -337,18 +338,28 @@ func recordSell(store *Store, s Settings, watchlist []Watch, m []string, today s
 	} else {
 		_ = store.RemovePosition(w.Symbol)
 	}
-	note := "手工卖出"
-	if latest, ok := store.LatestPlan(); ok {
-		if plannedExit, ok := plannedOrder(latest.Plan, "SELL", w.Symbol); ok &&
-			(plannedExit.ExitKind == "time" || strings.Contains(plannedExit.Reason, "时间止损")) {
-			note += "：时间止损"
+	exitKind, exitReason := "", ""
+	if exitOrder, ok := findExitOrderInPlans(store.AllPlans(), w.Symbol, today); ok {
+		exitKind = exitOrder.ExitKind
+		exitReason = exitOrder.Reason
+		if exitKind == "" && strings.Contains(exitReason, "时间止损") {
+			exitKind = "time"
 		}
+	}
+	var cachedFrame *Frame
+	if f := readCache(s, w.Symbol, 20); f != nil {
+		cachedFrame = addIndicators(f)
+	}
+	meta := exitMetaForPosition(posBefore, cachedFrame, today, exitKind, exitReason)
+	note := "手工卖出"
+	if exitKind == "time" {
+		note += "：时间止损"
 	}
 	if taxNote != "" {
 		note += "；" + taxNote
 	}
-	trade := store.AddTradeWithTax(today, w.Symbol, w.Name, "SELL", price, qty,
-		round2(fee), round2(tax), floatPtr(round2(pnl)), pos.Strategy, note)
+	trade := store.AddSellTrade(today, w.Symbol, w.Name, price, qty,
+		round2(fee), round2(tax), floatPtr(round2(pnl)), pos.Strategy, note, meta)
 	_ = store.SetUndoTradeID(trade.ID)
 	if taxNote != "" {
 		extra += " " + taxNote

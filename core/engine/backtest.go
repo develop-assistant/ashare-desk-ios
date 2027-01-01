@@ -297,6 +297,7 @@ func fillOpen(day time.Time, frames map[string]*Frame, cash float64, positions [
 		}
 		price := Slipped("SELL", rawOpen, s)
 		fee := TradingCostAt("SELL", order.Symbol, price, qty, s, day)
+		meta := exitMetaForPosition(*pos, frame, dayText, order.ExitKind, order.Reason)
 		removed, pnl := applySell(pos, qty, price, fee, order.StopAfter)
 		cash += price*float64(qty) - fee
 		if removed {
@@ -313,6 +314,8 @@ func fillOpen(day time.Time, frames map[string]*Frame, cash float64, positions [
 			ID: len(trades) + 1, TS: dayText, Symbol: order.Symbol, Name: order.Name,
 			Side: "SELL", Price: round4(price), Qty: qty, Fee: round2(fee),
 			Pnl: &pnlVal, Strategy: order.Strategy, Note: order.Reason,
+			ExitKind: meta.ExitKind, ExitReason: meta.ExitReason, EntryPrice: meta.EntryPrice,
+			ExitATR: meta.ExitATR, HoldHigh: meta.HoldHigh, HeldDays: meta.HeldDays,
 		})
 	}
 

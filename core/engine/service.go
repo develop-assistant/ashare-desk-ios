@@ -163,6 +163,7 @@ func (d *Desk) Scan(opts ScanOptions) (Plan, string, error) {
 	positions := d.store.Positions()
 	account := d.store.Account(s.Capital)
 	trades := d.store.TradesAscending(500)
+	trades = enrichTradeExitMeta(trades, d.store.AllPlans())
 	account.LossStreak = LossStreak(trades)
 	asofGuess := Now().Format("2006-01-02")
 	if previous, ok := d.store.PreviousEquity(asof); ok && previous > 0 {
