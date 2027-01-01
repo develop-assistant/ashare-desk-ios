@@ -264,3 +264,31 @@ func TestDecideBlocksCrossBorderEquityETFOnExternalCrash(t *testing.T) {
 		t.Fatalf("缺少跨境权益 ETF 的外盘拦截说明: %+v", res.Plan.Blocked)
 	}
 }
+
+func TestETFTrendUsesRelaxedTimeStop(t *testing.T) {
+	s := DefaultSettings()
+	f := bullFrame("510880", 40)
+	idx := f.Len() - 1
+	// 保持在 MA60/MA20 上方且略微浮盈（< 1.5%），仅检查时间止损天数差异。
+	f.Close[idx] = 10.05
+	f.Ind["MA20"][idx] = 9.9
+	f.Ind["MA60"][idx] = 9.5
+
+	// 持有 15 个交易日：普通 swing/etf 会触发时间止损，但 etf_trend 需要 >= 22 个交易日。
+	opened15 := DateText(f.Dates[idx-15])
+	pos := Position{
+		Symbol: "510880", Name: "红利ETF", Qty: 1000,
+		EntryPrice: 10.0, Stop: 9.4, Target: 11.2,
+		Strategy: "etf_trend", OpenedOn: opened15,
+	}
+	if exits := PlanExits(map[string]*Frame{"510880": f}, []Position{pos}, s); len(exits) != 0 {
+		t.Fatalf("etf_trend 持有 15 个交易日不应被 12 日时间止损提前洗出: %+v", exits)
+	}
+
+	// 持有满 22 个交易日仍无明显盈利时才触发时间止损。
+	pos.OpenedOn = DateText(f.Dates[idx-22])
+	exits := PlanExits(map[string]*Frame{"510880": f}, []Position{pos}, s)
+	if len(exits) != 1 || exits[0].ExitKind != "time" {
+		t.Fatalf("etf_trend 持有满 22 个交易日仍滞涨时应触发时间止损: %+v", exits)
+	}
+}

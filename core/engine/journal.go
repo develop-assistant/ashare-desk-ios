@@ -338,6 +338,12 @@ func recordSell(store *Store, s Settings, watchlist []Watch, m []string, today s
 		_ = store.RemovePosition(w.Symbol)
 	}
 	note := "手工卖出"
+	if latest, ok := store.LatestPlan(); ok {
+		if plannedExit, ok := plannedOrder(latest.Plan, "SELL", w.Symbol); ok &&
+			(plannedExit.ExitKind == "time" || strings.Contains(plannedExit.Reason, "时间止损")) {
+			note += "：时间止损"
+		}
+	}
 	if taxNote != "" {
 		note += "；" + taxNote
 	}

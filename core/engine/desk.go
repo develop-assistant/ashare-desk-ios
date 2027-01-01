@@ -4,7 +4,64 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 )
+
+const timeStopCooldownDays = 5
+
+func tradingCalendarForDecide(s Settings, index *Frame) TradingCalendar {
+	if index != nil && index.Len() > 0 {
+		cal := TradingCalendar{Dates: map[string]bool{}}
+		for _, day := range index.Dates {
+			key := DateText(dateOnly(day))
+			cal.Dates[key] = true
+			if cal.First == "" || key < cal.First {
+				cal.First = key
+			}
+			if cal.Last == "" || key > cal.Last {
+				cal.Last = key
+			}
+		}
+		return cal
+	}
+	return LoadTradingCalendar(s)
+}
+
+func lastSellBySymbol(trades []Trade) map[string]Trade {
+	last := map[string]Trade{}
+	for _, t := range orderedTrades(trades) {
+		if strings.EqualFold(t.Side, "SELL") {
+			last[t.Symbol] = t
+		}
+	}
+	return last
+}
+
+// timeStopCooldownReason 同一只标的刚因时间止损离场且仍在原卖出价 ±3% 内震荡时，
+// 短期（5 个交易日内）拦截非趋势突破买点，避免在横盘期反复同位摩擦。
+func timeStopCooldownReason(lastSells map[string]Trade, cal TradingCalendar, symbol, asof string, sig Signal) string {
+	if sig.Strategy == "trend" {
+		return ""
+	}
+	last, ok := lastSells[symbol]
+	if !ok || !strings.Contains(last.Note, "时间止损") {
+		return ""
+	}
+	sold, ok1 := ParseDate(last.TS)
+	cur, ok2 := ParseDate(asof)
+	if !ok1 || !ok2 {
+		return ""
+	}
+	elapsed := tradingDaysAfterWithCalendar(cal, dateOnly(sold), dateOnly(cur))
+	if elapsed < 0 || elapsed >= timeStopCooldownDays {
+		return ""
+	}
+	if last.Price > 0 && math.Abs(sig.Price/last.Price-1) <= 0.03 {
+		return fmt.Sprintf("%s(%s) 刚因时间止损离场 %d 个交易日且仍在原价附近（%.2f vs %.2f），冷却避让同位摩擦",
+			sig.Name, sig.Symbol, elapsed, sig.Price, last.Price)
+	}
+	return ""
+}
 
 // MarkEquity 用最新收盘价重估持仓市值。
 func MarkEquity(cash float64, positions []Position, frames map[string]*Frame) float64 {
@@ -172,6 +229,8 @@ func Decide(args DecideArgs) DecideResult {
 	eventNotes := []string{}
 	hasIndependentETFSignal := false
 	if accountAllow {
+		cal := tradingCalendarForDecide(settings, args.Index)
+		lastSells := lastSellBySymbol(trades)
 		watchBySymbol := map[string]Watch{}
 		for _, item := range args.Watchlist {
 			watchBySymbol[item.Symbol] = item
@@ -272,6 +331,10 @@ func Decide(args DecideArgs) DecideResult {
 			}
 			if veto := HeadlineVeto(headlines[symbol]); veto != "" {
 				blocked = append(blocked, fmt.Sprintf("%s(%s) 出现「%s」，这只票放弃", name, symbol, veto))
+				continue
+			}
+			if reason := timeStopCooldownReason(lastSells, cal, symbol, asof, *sig); reason != "" {
+				blocked = append(blocked, reason)
 				continue
 			}
 			if independentETF {

@@ -120,8 +120,11 @@ func PlanExits(frames map[string]*Frame, positions []Position, s Settings) []Ord
 			continue
 		}
 		timeStopDays := s.TimeStopDays
-		if pos.Strategy == "trend" {
+		switch pos.Strategy {
+		case "trend":
 			timeStopDays = maxInt(s.TimeStopDays+5, 15)
+		case "etf_trend":
+			timeStopDays = maxInt(s.TimeStopDays+10, 22)
 		}
 		if !pos.HalfTaken && held >= timeStopDays && price < pos.EntryPrice*(1+s.TimeStopMinProfit) {
 			full.Reason = fmt.Sprintf("持有%d个交易日仍无明显盈利，时间止损", held)

@@ -148,12 +148,14 @@ func (d *Desk) Scan(opts ScanOptions) (Plan, string, error) {
 	if opts.AutoPaper {
 		paperLogs = FillPendingOrders(d.store, frames, s)
 	}
+	asof := AsOfDate(frames, index)
 	pending := []PendingOrder{}
 	pendingBuy := map[string]bool{}
 	if opts.AutoPaper {
 		pending = d.store.PendingOrders()
 		for _, item := range pending {
-			if item.Side == "BUY" {
+			// 同一行情日的挂单会在本次扫描末尾被 QueuePlanOrders 替换，不能拦截自身重复生成计划。
+			if item.Side == "BUY" && item.PlanAsof != asof {
 				pendingBuy[item.Symbol] = true
 			}
 		}
@@ -163,7 +165,7 @@ func (d *Desk) Scan(opts ScanOptions) (Plan, string, error) {
 	trades := d.store.TradesAscending(500)
 	account.LossStreak = LossStreak(trades)
 	asofGuess := Now().Format("2006-01-02")
-	if previous, ok := d.store.PreviousEquity(asofGuess); ok && previous > 0 {
+	if previous, ok := d.store.PreviousEquity(asof); ok && previous > 0 {
 		equityNow := MarkEquity(account.Cash, positions, frames)
 		account.DayPnlPct = (equityNow - previous) / previous
 	}

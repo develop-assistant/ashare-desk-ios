@@ -538,3 +538,91 @@ func TestScreenFiltersBoardsAndIncludesETFs(t *testing.T) {
 		t.Fatalf("关闭创业板/科创板后不应通过 300/688 及相关 ETF 候选: passed=%+v", res.Passed)
 	}
 }
+
+func TestScanIdempotentWhenRepeatedSameDay(t *testing.T) {
+	s := DefaultSettings()
+	s.DataDir = t.TempDir()
+	s.MinEV = 0
+	s.MinR = 1.0
+	if err := SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	end := dateOnly(Now())
+	mkBull := func(sym string) *Frame {
+		f := NewFrame(sym)
+		start := end.AddDate(0, 0, -259)
+		for i := 0; i < 260; i++ {
+			c := 5.0 + 0.025*float64(i) + 0.35*math.Sin(float64(i)/3)
+			f.Dates = append(f.Dates, start.AddDate(0, 0, i))
+			f.Open = append(f.Open, c-0.02)
+			f.High = append(f.High, c+0.12)
+			f.Low = append(f.Low, c-0.12)
+			f.Close = append(f.Close, c)
+			f.Volume = append(f.Volume, 5_000_000)
+			f.Amount = append(f.Amount, c*5_000_000)
+		}
+		return addIndicators(f)
+	}
+	saveCache(s, mkBull("000300"))
+	saveCache(s, mkBull("518880"))
+
+	desk, err := NewDesk(s.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := ScanOptions{Symbols: []string{"518880"}, AutoPaper: true, Mock: true}
+	p1, _, err := desk.Scan(opts)
+	if err != nil {
+		t.Fatalf("第 1 次扫描失败: %v", err)
+	}
+	if len(p1.Entries) != 1 || p1.Entries[0].Symbol != "518880" {
+		t.Fatalf("第 1 次扫描应产出 518880 买单: entries=%+v blocked=%v", p1.Entries, p1.Blocked)
+	}
+	p2, _, err := desk.Scan(opts)
+	if err != nil {
+		t.Fatalf("第 2 次扫描失败: %v", err)
+	}
+	p3, _, err := desk.Scan(opts)
+	if err != nil {
+		t.Fatalf("第 3 次扫描失败: %v", err)
+	}
+	if len(p2.Entries) != len(p1.Entries) || len(p3.Entries) != len(p1.Entries) {
+		t.Fatalf("同一行情日重复点击生成计划结果不稳定: p1=%+v p2=%+v p3=%+v", p1.Entries, p2.Entries, p3.Entries)
+	}
+	if p2.Entries[0].Symbol != p1.Entries[0].Symbol || p2.Entries[0].Qty != p1.Entries[0].Qty ||
+		p3.Entries[0].Symbol != p1.Entries[0].Symbol || p3.Entries[0].Qty != p1.Entries[0].Qty {
+		t.Fatalf("重复扫描股数或标的跳变: p1=%+v p2=%+v p3=%+v", p1.Entries[0], p2.Entries[0], p3.Entries[0])
+	}
+	if pending := desk.Store().PendingOrders(); len(pending) != 1 || pending[0].Symbol != "518880" {
+		t.Fatalf("重复扫描后模拟挂单应保持稳定 1 笔: %+v", pending)
+	}
+}
+
+func TestTimeStopCooldownBlocksSamePriceReentry(t *testing.T) {
+	s := DefaultSettings()
+	s.DataDir = t.TempDir()
+	cal := TradingCalendar{Dates: map[string]bool{
+		"2026-12-23": true, "2026-12-24": true, "2026-12-25": true,
+		"2026-12-28": true, "2026-12-29": true, "2026-12-30": true, "2026-12-31": true,
+	}, First: "2026-12-23", Last: "2026-12-31"}
+	lastSells := lastSellBySymbol([]Trade{{
+		ID: 1, TS: "2026-12-23", Symbol: "601318", Name: "中国平安",
+		Side: "SELL", Price: 54.56, Qty: 100, Strategy: "swing",
+		Note: "持有12个交易日仍无明显盈利，时间止损",
+	}})
+
+	swingSig := Signal{Symbol: "601318", Name: "中国平安", Strategy: "swing", Price: 55.00}
+	// 12-29 距 12-23 仅 4 个交易日（12-24,25,28,29）且价格相差 < 3%，应拦截。
+	if reason := timeStopCooldownReason(lastSells, cal, "601318", "2026-12-29", swingSig); reason == "" {
+		t.Fatal("时间止损后 4 个交易日内在原价附近再次触发 swing 应被冷却拦截")
+	}
+	// 12-30 满 5 个交易日，允许重新评估。
+	if reason := timeStopCooldownReason(lastSells, cal, "601318", "2026-12-30", swingSig); reason != "" {
+		t.Fatalf("满 5 个交易日后应解除时间止损冷却: %s", reason)
+	}
+	// 若已演化为趋势突破 trend，即使在 5 个交易日内也不拦截。
+	trendSig := Signal{Symbol: "601318", Name: "中国平安", Strategy: "trend", Price: 55.00}
+	if reason := timeStopCooldownReason(lastSells, cal, "601318", "2026-12-29", trendSig); reason != "" {
+		t.Fatalf("真实趋势突破不应被时间止损冷却拦截: %s", reason)
+	}
+}

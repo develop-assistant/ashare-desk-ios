@@ -196,6 +196,9 @@ func fillSell(store *Store, order PendingOrder, bar fillBar, s Settings, account
 		strategy = pos.Strategy
 	}
 	note := "模拟盘撮合"
+	if order.Reason != "" {
+		note += "：" + order.Reason
+	}
 	if taxNote != "" {
 		note += "；" + taxNote
 	}
